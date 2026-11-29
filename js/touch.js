@@ -73,6 +73,7 @@ export class TouchControls {
         <button class="tbtn eject" data-tap="eject" aria-label="Eject (tap twice)">EJECT</button>
       </div>
       <div class="tgroup tr">
+        <button class="tbtn vtolb" data-tap="vtol" id="tVtolBtn" aria-label="VTOL mode">VTOL</button>
         <button class="tbtn" data-tap="gear" id="tGearBtn">GEAR</button>
         <button class="tbtn" data-hold="brake">BRK</button>
         <button class="tbtn" data-tap="reload" aria-label="Reload">⟳</button>
@@ -85,7 +86,7 @@ export class TouchControls {
     this.el = {
       stick: R.querySelector('#tStick'), knob: R.querySelector('.tknob'), zone: R.querySelector('#tStickZone'),
       thr: R.querySelector('#tThrottle'), fill: R.querySelector('.tfill'), thumb: R.querySelector('.tthumb'), thumbTxt: R.querySelector('.tthumb span'),
-      ammo: R.querySelector('#tAmmo'), msl: R.querySelector('#tMsl'), flr: R.querySelector('#tFlr'), gear: R.querySelector('#tGearBtn'),
+      ammo: R.querySelector('#tAmmo'), msl: R.querySelector('#tMsl'), flr: R.querySelector('#tFlr'), gear: R.querySelector('#tGearBtn'), vtol: R.querySelector('#tVtolBtn'), abdet: R.querySelector('.tabdet'),
       mapBtn: R.querySelector('[data-toggle="scoreboard"]'),
     };
     const V = this.input.v;
@@ -189,12 +190,17 @@ export class TouchControls {
     const flying = !!(p && p.alive && !p.ejected);
     this.root.classList.toggle('down', !flying);
     if (!flying) return;
-    const fm = p.fm, thr = this.input.v.throttle ?? fm.throttle;
+    const fm = p.fm, jet = fm.vtol !== 'off', thr = jet ? this.input.v.throttle ?? 0.5 : this.input.v.throttle ?? fm.throttle;
     const pct = Math.round(thr * 100);
     this.el.fill.style.height = `${pct}%`;
     this.el.thumb.style.bottom = `calc((100% - 28px) * ${thr.toFixed(3)})`;
-    this.el.thumbTxt.textContent = fm.engine === 'off' ? 'OFF' : fm.engine === 'starting' ? 'START' : thr > 0.97 ? 'AB' : `${pct}%`;
-    this.el.thr.classList.toggle('ab', thr > 0.97 && fm.engine === 'running' && !p.model.info?.noAB);
+    // jet-borne (F-35B VTOL): the lever is up / hold / down for the hover, centre = hold height
+    this.el.thumbTxt.textContent = fm.engine === 'off' ? 'OFF' : fm.engine === 'starting' ? 'START' : jet ? (fm.input.lift > 0.02 ? 'UP' : fm.input.lift < -0.02 ? 'DOWN' : 'HOLD') : thr > 0.97 ? 'AB' : `${pct}%`;
+    this.el.thr.classList.toggle('ab', !jet && thr > 0.97 && fm.engine === 'running' && !p.model.info?.noAB);
+    this.el.thr.classList.toggle('jet', jet);
+    if (this._jet !== jet) { this._jet = jet; this.el.abdet.textContent = jet ? 'UP' : 'AB'; }
+    this.el.vtol.style.display = p.def.stovl ? '' : 'none';
+    this.el.vtol.classList.toggle('lit', jet);
     this.el.ammo.textContent = p.reloading > 0 ? 'RELOAD' : `${p.gunAmmo}`;
     this.el.msl.textContent = `${p.missiles}`;
     this.el.flr.textContent = `${p.flares}`;
@@ -208,5 +214,5 @@ export class TouchControls {
 export const TOUCH_LABELS = {
   throttleUp: 'THROTTLE ▲', throttleDown: 'THROTTLE ▼', pitchUp: 'STICK ▼', pitchDown: 'STICK ▲', rollLeft: 'STICK ◀', rollRight: 'STICK ▶',
   yawLeft: 'RUDDER ◀', yawRight: 'RUDDER ▶', fireGuns: 'FIRE', fireMissile: 'MSL', flares: 'FLR', gear: 'GEAR', camera: 'CAM', reload: '⟳',
-  eject: 'EJECT', brake: 'BRK', scoreboard: 'MAP', lookBack: 'drag right side',
+  eject: 'EJECT', brake: 'BRK', scoreboard: 'MAP', lookBack: 'drag right side', vtol: 'VTOL',
 };

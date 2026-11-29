@@ -79,7 +79,7 @@ a { color: var(--accent); }
 button.back { background: transparent; border-color: transparent; font-size: 16px; }
 
 /* hangar */
-.planeList { position: absolute; left: 28px; top: 90px; display: flex; flex-direction: column; gap: 6px; width: 250px; }
+.planeList { position: absolute; left: 28px; top: 90px; display: flex; flex-direction: column; gap: 6px; width: 250px; max-height: calc(100vh - 190px); overflow-y: auto; }
 .planeList button { text-align: left; display: flex; flex-direction: column; gap: 2px; background: var(--panel); text-transform: none; letter-spacing: 0.02em; }
 .planeList button b { font-size: 19px; letter-spacing: 0.04em; }
 .planeList button small { color: var(--dim); font-weight: 600; font-size: 13px; }
@@ -270,6 +270,8 @@ body.touch canvas { touch-action: none; }
 #touch .tthr .tabdet { position: absolute; top: 0; left: 0; right: 0; height: 6%; min-height: 16px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #ffb36b; border-bottom: 1px dashed rgba(255,179,107,0.6); }
 #touch .tthr .tthumb { position: absolute; left: 3px; right: 3px; height: 28px; border-radius: 9px; background: rgba(233,238,242,0.92); color: #111; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.45); }
 #touch .tthr .tlbl { display: none; }
+#touch .tthr.jet .tfill { background: linear-gradient(to top, rgba(120,255,170,0.18), rgba(120,255,170,0.32)); }
+#touch .tthr.jet::after { content: ''; position: absolute; left: 0; right: 0; top: calc(50% - 1px); border-top: 2px dashed rgba(120,255,170,0.75); pointer-events: none; }
 #touch .tthr.on { border-color: var(--accent); }
 /* rudder */
 #touch .trud { position: absolute; left: 50%; bottom: var(--sb); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; }
@@ -304,7 +306,7 @@ body.touch #teambar b { font-size: 20px; }
   .tag { display: none; } .mainNav { gap: 5px; margin-top: 4px; } .mainNav button { font-size: 15px; padding: 7px 16px; } .menuFoot { font-size: 12px; }
   .setupGrid { top: 50px; max-height: calc(100vh - 118px); gap: 8px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
   .card { padding: 10px 12px; } .card h3 { font-size: 12px; margin-bottom: 6px; } .card p { font-size: 13px; margin-top: 4px; }
-  .planeList { top: 50px; left: 12px; right: 12px; width: auto; flex-direction: row; overflow-x: auto; gap: 6px; }
+  .planeList { top: 50px; left: 12px; right: 12px; width: auto; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-height: none; gap: 6px; }
   .planeList button { flex: 0 0 auto; padding: 6px 12px; } .planeList button b { font-size: 14px; } .planeList button small { display: none; }
   .statPanel { top: 100px; right: 12px; bottom: auto; width: min(400px, 52vw); max-height: calc(100vh - 168px); padding: 10px 14px; }
   .statPanel h3 { font-size: 20px; } .statPanel .role { margin-bottom: 6px; font-size: 11px; }

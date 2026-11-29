@@ -2,6 +2,9 @@
 // Rigid body (6 DOF) with lift / induced + wave drag / side force / thrust / gravity, an engine that has to be started
 // and spools with lag, a lift curve that stalls, landing gear springs with tyre friction and nose-wheel steering,
 // and a stability-augmentation pitch law (g-command in the air, direct stick on the ground) limited by the aircraft's G.
+// STOVL jets (F-35B) also fly jet-borne: a lift fan and a swivel nozzle hold them up, and the flight computer flies a
+// "unified" control law like the real one — throttle = climb / sink, stick = move forward / back and turn, let go =
+// hover in place over whatever is below (the moving carrier deck included). See _jet() and _jetMoments().
 // Body axes: x right, y up, -z forward. Positive omega.x = nose up, omega.y = nose left, omega.z = roll left.
 import * as THREE from 'three';
 import { G } from './config.js';
@@ -50,6 +53,10 @@ export class FlightModel {
     this.onGround = false; this.airT = 0; this.gndT = 0; this.surface = null;
     this.alpha = 0; this.beta = 0; this.V = 0; this.mach = 0; this.gLoad = 1; this.stall = 0; this.buffet = 0; this.thrust = 0; this.tvDeflect = 0;
     this.alphaStall = 0.3; this.groundSpeed = 0; this.rho = 1.225; this.qd = 0;
+    // jet-borne flight (STOVL): vtol = 'off' | 'hover' (VTOL mode) | 'accel' (short takeoff / converting back to the wing)
+    this.vtol = 'off'; this.sto = false; this.jetborne = 0; this.jetDoors = 0; this.fanRpm = 0; this.nozzleAngle = 0;
+    this.jetLift = 0; this.wowT = 0; this.autoBrake = 0; this.jetAgl = 99; this.refVel = new V3(); this._thT = 0; this.leapT = 0;
+    this.input.lift = 0;
     this.attached = null;    // { update(fm, dt) } while held by a catapult / parked
     this.arrest = null;      // { vel: V3, decel }
     this.events = [];
@@ -81,11 +88,13 @@ export class FlightModel {
       }
       if (this.rpm >= IDLE - 0.002) { this.engine = 'running'; this.events.push(['running']); }
     } else if (this.engine === 'running') {
+      // jet-borne, the computer runs the engine at full dry power (idle once settled on the wheels)
+      if (this.vtol !== 'off') this.throttle = this.vtol === 'hover' && this.wowT > 0.5 && this.input.lift <= 0.05 ? 0.45 : AB_DETENT;
       const cmd = Math.min(1, this.throttle / AB_DETENT) * cap;
       const target = IDLE + (1 - IDLE) * cmd;
       const tau = E.spool * (this.rpm < 0.8 ? 1.7 : 1.0) * (target < this.rpm ? 0.8 : 1);
       this.rpm += (target - this.rpm) * (1 - Math.exp(-dt / tau));
-      const abWant = !E.noAB && this.throttle > AB_DETENT + 0.005 && this.rpm > 0.965 && cap > 0.85 ? (this.throttle - AB_DETENT) / (1 - AB_DETENT) : 0;
+      const abWant = !E.noAB && this.vtol === 'off' && this.throttle > AB_DETENT + 0.005 && this.rpm > 0.965 && cap > 0.85 ? (this.throttle - AB_DETENT) / (1 - AB_DETENT) : 0;
       this.ab = abWant > this.ab ? Math.min(abWant, this.ab + dt * 1.3) : Math.max(abWant, this.ab - dt * 3);
       const milFrac = clamp((this.rpm - 0.6) / 0.4, 0, 1);
       this.fuel -= (this.def.flowMil * (0.12 + 0.88 * milFrac) + this.def.flowAB * this.ab) * dt;
@@ -152,6 +161,16 @@ export class FlightModel {
       this.sweep = approach(this.sweep, want, dt * 0.35);
     }
     this._engine(dt, this.mach);
+    const st = def.stovl;
+    if (st) {
+      // short takeoff: rolling at full power on wheels, the computer arms the lift system by itself
+      if (this.vtol === 'off' && this.onGround && !this.attached && this.engine === 'running' && this.throttle >= AB_DETENT - 0.02 && this.gear > 0.98
+        && (this.groundSpeedPrev || 0) > 2 && V < (this.vs1g || 70) * 0.9) { this.vtol = 'accel'; this.sto = true; this.leapT = 0; this._thT = Math.asin(clamp(_fwd.y, -1, 1)); this.events.push(['sto']); }
+      this.jetborne = approach(this.jetborne, this.vtol !== 'off' ? 1 : 0, dt / (this.vtol !== 'off' ? 1.4 : 2.2));
+      this.jetDoors = approach(this.jetDoors, this.vtol !== 'off' || this.nozzleAngle > 0.15 ? 1 : 0, dt / 1.3);
+      this.fanRpm = this.jetborne * this.rpm;
+      if (this.vtol === 'off') this.nozzleAngle = approach(this.nozzleAngle, 0, dt * 0.8);
+    }
 
     if (this.attached) {
       this.attached.update(this, dt);
@@ -203,7 +222,11 @@ export class FlightModel {
       _F.addScaledVector(_vDir, -qd * S * CD);
       _F.addScaledVector(_right, -qd * S * 0.55 * Math.sin(beta));
     }
-    _F.addScaledVector(_fwd, this.thrust);
+    // jet-borne: the flight computer takes over thrust and attitude (except during the take-off roll, which is ordinary)
+    const jet = st && this.vtol !== 'off' && !(this.vtol === 'accel' && this.onGround && V < st.leapV);
+    this.jetActive = !!jet;
+    if (jet) { this._jet(dt, env, V); this.stall = 0; this.buffet = 0; }
+    else _F.addScaledVector(_fwd, this.thrust);
 
     // flight-path rotation rate (velocity vector) in body axes
     _rate.set(0, 0, 0);
@@ -247,6 +270,8 @@ export class FlightModel {
     const bCmd = -this.surf.yaw * (10 * DEG) / (1 + qn * 1.4);
     let dwy = -ae.yawK * qa * tailAuth * (beta - bCmd) - ae.yawD * sq * (om.y - gdy * airBlend);
 
+    if (jet) { const m = this._jetMoments(dt); dwx = m[0]; dwy = m[1]; dwz = m[2]; }
+
     // ---- landing gear
     _T.set(0, 0, 0);
     this.onGround = false;
@@ -281,7 +306,7 @@ export class FlightModel {
         if (w.main) this.groundSpeed = Math.max(this.groundSpeed, Math.abs(vLong));
         const mu = s.kind === 'grass' ? 0.55 : 0.8;
         const fLat = clamp(-vLat * this.mass * 5, -mu * Fn, mu * Fn);
-        const roll = (s.kind === 'grass' ? 0.06 : 0.016) + (w.main ? this.input.brake * 0.62 : 0);
+        const roll = (s.kind === 'grass' ? 0.06 : 0.016) + (w.main ? Math.max(this.input.brake, this.autoBrake) * 0.62 : 0);
         const fLong = -Math.tanh(vLong / 0.35) * roll * Fn;
         _Fi.set(0, Fn, 0).addScaledVector(_gfwd, fLong).addScaledVector(_glat, fLat);
         _F.add(_Fi);
@@ -290,6 +315,8 @@ export class FlightModel {
     }
     this.groundSpeedPrev = this.groundSpeed;
     if (anyContact) { this.onGround = true; this.gndT += dt; this.airT = 0; } else { this.airT += dt; this.gndT = 0; this.surface = null; }
+    // weight on wheels while jet-borne (with a little hysteresis so a light touch doesn't flicker)
+    this.wowT = anyContact ? this.wowT + dt : Math.max(0, this.wowT - dt * 3);
 
     // arresting wire
     if (this.arrest) {
@@ -315,6 +342,122 @@ export class FlightModel {
     this.vel.addScaledVector(this.acc, dt);
     this.pos.addScaledVector(this.vel, dt);
     if (this.gLoad > this.def.aero.gMax * 1.25) this.overG += dt; else this.overG = Math.max(0, this.overG - dt * 0.5);
+  }
+
+  // ---------------- jet-borne flight (F-35B) ----------------
+  // Lift capacity: lift fan + swivel nozzle + roll posts at full dry power, falling off with thin air, engine damage
+  // and spool-down. Forward thrust shares the same engine (nozzle aft), traded off along an ellipse.
+  _jetCaps() {
+    const st = this.def.stovl, sig = Math.pow(this.rho / 1.225, 0.75), cap = this.dmg.engine <= 0 ? 0 : 0.3 + 0.7 * this.dmg.engine;
+    const run = this.engine === 'running' ? clamp((this.rpm - 0.6) / 0.4, 0, 1) : 0;
+    const spool = 0.12 + 0.88 * run;
+    return { Tl: st.liftT * sig * cap * spool * this.jetborne, Tf: this.def.engine.thrustMil * sig * cap * spool };
+  }
+  // Forces: work out the acceleration the pilot is asking for, subtract what gravity and the wing already give, and
+  // make the rest with the nozzle and fan (within what they can push). Called with _F holding gravity + aerodynamics.
+  _jet(dt, env, V) {
+    const st = this.def.stovl, m = this.mass, W = m * G, inp = this.input;
+    // heading frame (horizontal forward / right)
+    const fh = _gfwd.set(_fwd.x, 0, _fwd.z);
+    if (fh.lengthSq() < 1e-4) fh.set(-_up.x, 0, -_up.z);
+    fh.normalize();
+    const rh = _glat.set(-fh.z, 0, fh.x);
+    // what's below: the reference the hover holds still against (the carrier deck moves at ~27 knots)
+    if (env?.refVel) env.refVel(this.pos.x, this.pos.y, this.pos.z, this.refVel); else this.refVel.set(0, 0, 0);
+    const ref = this.refVel;
+    if (env?.surface) { const s = env.surface(this.pos.x, this.pos.z, this.pos.y); this.jetAgl = this.pos.y + this.def.geo.gearMain[1] - s.h; } else this.jetAgl = 99;
+    const agl = this.jetAgl;
+    const vx = this.vel.x - ref.x, vz = this.vel.z - ref.z, vy = this.vel.y - ref.y;
+    const vF = vx * fh.x + vz * fh.z, vR = vx * rh.x + vz * rh.z;
+    let aF, aR, aV;
+    const grounded = this.wowT > 0.12;
+    this.autoBrake = 0;
+    if (this.vtol === 'hover') {
+      // stick fore / aft: ground speed command (let go = hover), up to ~130 km/h forward, 36 km/h back
+      const vCmd = inp.pitch <= 0 ? -inp.pitch * 36 : -inp.pitch * 10;
+      aF = clamp((vCmd - vF) * 0.8, -4.5, 4.5);
+      aR = clamp(-vR * 0.9, -3, 3);
+      // throttle: climb / sink rate; the computer cushions the last few metres to a gentle touchdown
+      let vsCmd = inp.lift >= 0 ? inp.lift * 9 : inp.lift * 5.5;
+      if (agl < 14) vsCmd = Math.max(vsCmd, -(0.9 + Math.max(0, agl) * 0.32));
+      aV = clamp((vsCmd - vy) * 1.8, -5, 6);
+      if (grounded && inp.lift <= 0.05) {
+        // sitting on the wheels: wind the lift down, hold the brakes unless told to taxi
+        this.autoBrake = vCmd > 0.5 ? 0 : 1;
+        aF = clamp((vCmd * 0.22 - vF) * 1.2, -2, 2); aR = 0;
+      }
+    } else {
+      // accelerating transition (after a short-takeoff leap, or converting from the hover): full power forward,
+      // a steady climb, and the nozzle swings aft by itself as the wing takes over
+      this.leapT += dt;
+      aF = 6; aR = clamp(-vR * 0.6, -2, 2);
+      const vsCmd = agl < 60 ? 3.5 : 1.0;
+      aV = clamp((vsCmd - vy) * 1.5, -3, 4);
+    }
+    // required propulsive force = m a - (gravity + aero)
+    const reqX = m * (aF * fh.x + aR * rh.x) - _F.x, reqY = m * aV - _F.y, reqZ = m * (aF * fh.z + aR * rh.z) - _F.z;
+    const rF = reqX * fh.x + reqZ * fh.z, rR = reqX * rh.x + reqZ * rh.z;
+    const { Tl, Tf } = this._jetCaps();
+    let pUp = clamp(reqY, 0, Tl);
+    if (this.vtol === 'hover' && grounded && inp.lift <= 0.05) pUp *= Math.max(0, 1 - (this.wowT - 0.12) / 0.6);
+    const rem = Tl > 1 ? Math.sqrt(Math.max(0, 1 - (pUp / Tl) ** 2)) : 1;
+    const pF = clamp(rF, -0.32 * Math.max(Tl, 1), Tf * rem);
+    const pR = clamp(rR, -0.08 * W, 0.08 * W);
+    _F.x += fh.x * pF + rh.x * pR; _F.y += pUp; _F.z += fh.z * pF + rh.z * pR;
+    this.thrust = Math.hypot(pUp, pF);
+    this.jetLift = pUp / W;           // share of the weight carried by the lift system
+    this.jetCap = Tl / W;             // lift margin (below 1: too heavy / too high to hover)
+    // nozzle: straight down in the hover, swinging aft as forward thrust takes over
+    const want = this.vtol === 'hover' ? Math.atan2(pUp + 0.5 * W * this.jetborne, pF) : Math.atan2(pUp, Math.max(pF, 1));
+    this.nozzleAngle = approach(this.nozzleAngle, clamp(want, 0, 95 * DEG), dt * 1.6);
+    this._aF = aF;
+    // conversion done: flying on the wing again
+    if (this.vtol === 'accel' && !this.onGround && this.airT > 0.6 && V > 1.12 * (this.vs1g || 70) && this.jetLift < 0.38) {
+      this.vtol = 'off'; this.sto = false; this.events.push(['wingborne']);
+    }
+  }
+  // Attitude: the computer holds the nose a few degrees up in the hover (tilting it to accelerate), banks into turns,
+  // and yaws at the commanded rate with reaction control — no airspeed needed.
+  _jetMoments(dt) {
+    const om = this.omega, inp = this.input;
+    const pitch = Math.asin(clamp(_fwd.y, -1, 1)), bank = Math.atan2(-_right.y, _up.y);
+    let thT, phT, rCmd;
+    if (this.vtol === 'hover') {
+      if (this.wowT > 0.12 && inp.lift <= 0.05) {
+        // on the wheels: the gear holds the attitude; the stick steers the nose wheel
+        this.surf.yaw = clamp(inp.roll + inp.yaw, -1, 1);
+        return [-3 * om.x, -2 * om.y, -3 * om.z];
+      }
+      const turn = clamp(inp.roll + inp.yaw, -1, 1);
+      rCmd = -turn * 32 * DEG;
+      const vF = Math.max(0, this.vel.dot(_gfwd) - this.refVel.dot(_gfwd));
+      thT = (this.jetAgl < 3 ? 2 : 5) * DEG - clamp((this._aF || 0) / G, -0.3, 0.3) * 22 * DEG;
+      phT = clamp(Math.atan(vF * -rCmd / G), -0.35, 0.35);
+    } else {
+      // short takeoff / conversion: ease the nose up to 8 degrees after the leap; the stick banks to steer
+      this._thT = approach(this._thT, 10 * DEG, dt * 6 * DEG);
+      thT = this._thT;
+      phT = inp.roll * 28 * DEG;
+      rCmd = -G * Math.tan(phT) / Math.max(this.V, 25) - inp.yaw * 10 * DEG;
+    }
+    return [7 * (thT - pitch) - 4.5 * om.x, 4 * (rCmd - om.y), -7 * (phT - bank) - 4.5 * om.z];
+  }
+  // switch VTOL mode (player key / button). Returns a message for the HUD.
+  toggleVtol() {
+    const st = this.def.stovl;
+    if (!st) return ['VTOL mode is only on the F-35B', 'warn'];
+    if (this.vtol === 'hover') {
+      if (this.onGround) { this.vtol = 'off'; return ['VTOL mode off — full throttle for a short takeoff', 'info']; }
+      if (this.V > 1.12 * (this.vs1g || 70)) { this.vtol = 'off'; return ['WING-BORNE — normal flight', 'good']; }
+      this.vtol = 'accel'; this.sto = false; this._thT = Math.asin(clamp(this.forward(_tmp).y, -1, 1));
+      return ['CONVERTING — accelerating to wing-borne flight', 'info'];
+    }
+    if (this.vtol === 'accel') { this.vtol = 'hover'; return ['VTOL MODE — hover', 'good']; }
+    if (this.V * 3.6 > st.maxConvertKmh) return [`Slow below ${st.maxConvertKmh} km/h for VTOL mode`, 'warn'];
+    if (this.engine !== 'running') return ['Start the engine first', 'warn'];
+    this.vtol = 'hover'; this.sto = false;
+    if (this.dmg.gearOk) this.gearCmd = 1;
+    return ['VTOL MODE — lift fan on, gear down', 'good'];
   }
 
   // advance with sub-steps (smaller near the ground for stable gear springs)

@@ -131,8 +131,8 @@ export class HUD {
       const agl = fm.pos.y - game.world.groundHeight(fm.pos.x, fm.pos.z);
       const sinkT = fm.vel.y < -5 ? agl / -fm.vel.y : 99;
       if (plane.missileWarn) warn = '<span class="w red">MISSILE</span>';
-      else if (sinkT < 4.5 && agl < 1200 && !fm.onGround && fm.gear < 0.5) warn = '<span class="w red">PULL UP</span>';
-      else if (fm.stall > 0.15 && !fm.onGround) warn = '<span class="w amber">STALL</span>';
+      else if (sinkT < 4.5 && agl < 1200 && !fm.onGround && fm.gear < 0.5 && !fm.jetActive) warn = '<span class="w red">PULL UP</span>';
+      else if (fm.stall > 0.15 && !fm.onGround && !fm.jetActive) warn = '<span class="w amber">STALL</span>';
       else if (fm.gear > 0.5 && fm.V > 170 && !fm.onGround) warn = '<span class="w amber">GEAR OVERSPEED</span>';
       else if (this.blackout > 0.5) warn = '<span class="w amber">G-LOC</span>';
       else if (fm.engine === 'dead' && fm.fuel <= 0) warn = '<span class="w red">OUT OF FUEL — GLIDE HOME OR EJECT</span>';
@@ -163,6 +163,8 @@ export class HUD {
   _cockpitHud(p, cam, game) {
     const g = this.g, fm = p.fm, dpr = this.dpr;
     const ck = p.cockpit;
+    // F-35: helmet-mounted display. The symbology floats in front of the eyes wherever the pilot looks, not on a glass
+    if (p.def.hmd) { this._symbology(p, cam, game, Math.min(this.cv.width, this.cv.height) / 820, GREEN); this._jetHud(p, game, Math.min(this.cv.width, this.cv.height) / 820); return; }
     if (!ck.combiner) return;
     // combiner glass outline (clip region)
     const comb = ck.combiner;
@@ -177,7 +179,43 @@ export class HUD {
       this._symbology(p, cam, game, scale, GREEN);
     } finally { g.restore(); }
   }
-  _chaseHud(p, cam, game) { this._symbology(p, cam, game, Math.min(this.cv.width, this.cv.height) / 900, 'rgba(120,255,170,0.95)', true); }
+  _chaseHud(p, cam, game) { const s = Math.min(this.cv.width, this.cv.height) / 900; this._symbology(p, cam, game, s, 'rgba(120,255,170,0.95)', true); this._jetHud(p, game, s); }
+  // F-35B jet-borne cue: mode, nozzle, lift, height above the surface, drift arrow (ground speed over what's below)
+  _jetHud(p, game, s) {
+    const fm = p.fm;
+    if (!p.def.stovl || (fm.vtol === 'off' && fm.jetborne < 0.05)) return;
+    const g = this.g, W = this.cv.width, H = this.cv.height;
+    const touch = document.body.classList.contains('touch');
+    const x = W * (touch ? 0.31 : 0.2), y = H * (touch ? 0.42 : 0.46); // left of centre: clear of the gunsight, the prompt and the cockpit display
+    g.save();
+    g.strokeStyle = GREEN; g.fillStyle = GREEN; g.lineWidth = Math.max(1.5, 2 * s); g.shadowColor = 'rgba(80,255,160,0.6)'; g.shadowBlur = 4 * s;
+    g.font = `bold ${Math.round(16 * s)}px "Share Tech Mono", monospace`; g.textAlign = 'center';
+    const mode = fm.vtol === 'hover' ? 'VTOL · HOVER' : fm.vtol === 'accel' ? (fm.sto ? 'SHORT TAKEOFF' : 'CONVERTING') : 'LIFT FAN STOWING';
+    g.fillText(mode, x, y - 64 * s);
+    // drift circle: the dot shows which way you're sliding over the deck / ground; centred = holding position
+    const R = 46 * s, rv = fm.refVel, fwd = p.fwd, fl = Math.hypot(fwd.x, fwd.z) || 1;
+    const fx = fwd.x / fl, fz = fwd.z / fl, dx = fm.vel.x - rv.x, dz = fm.vel.z - rv.z;
+    const along = dx * fx + dz * fz, side = dx * -fz + dz * fx;
+    g.beginPath(); g.arc(x, y, R, 0, 7); g.stroke();
+    g.beginPath(); g.moveTo(x - 8 * s, y); g.lineTo(x + 8 * s, y); g.moveTo(x, y - 8 * s); g.lineTo(x, y + 8 * s); g.stroke();
+    const k = R / 15, ddx = clamp(side * k, -R, R), ddy = clamp(-along * k, -R, R);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + ddx, y + ddy); g.stroke(); g.beginPath(); g.arc(x + ddx, y + ddy, 5 * s, 0, 7); g.fill();
+    // vertical speed bar and height
+    g.textAlign = 'left'; g.font = `bold ${Math.round(13 * s)}px "Share Tech Mono", monospace`;
+    const vs = fm.vel.y - rv.y;
+    g.strokeRect(x + R + 14 * s, y - R, 8 * s, R * 2);
+    g.fillRect(x + R + 14 * s, y, 8 * s, clamp(-vs / 8, -1, 1) * R);
+    g.fillText(`${vs >= 0 ? '+' : ''}${vs.toFixed(1)} m/s`, x + R + 28 * s, y - R + 12 * s);
+    g.fillText(`RALT ${Math.max(0, fm.jetAgl ?? 0).toFixed(0)} m`, x + R + 28 * s, y + 4 * s);
+    g.fillText(`GS ${Math.round(Math.hypot(dx, dz) * 3.6)}`, x + R + 28 * s, y + R - 2 * s);
+    g.textAlign = 'right';
+    g.fillText(`NOZ ${Math.round((fm.nozzleAngle || 0) * RAD)}°`, x - R - 16 * s, y - R + 12 * s);
+    g.fillText(`LIFT ${Math.round((fm.jetActive ? fm.jetLift || 0 : 0) * 100)}%`, x - R - 16 * s, y + 4 * s);
+    const marg = fm.jetCap || 0;
+    if (fm.vtol === 'hover' && marg > 0 && marg < 1.02) { g.fillStyle = '#ff5a4e'; g.fillText('TOO HEAVY / HIGH', x - R - 16 * s, y + R - 2 * s); }
+    else if (fm.vtol === 'hover' && fm.gear < 0.99 && (fm.jetAgl ?? 99) < 40) { g.fillStyle = '#ffd23f'; g.fillText('GEAR!', x - R - 16 * s, y + R - 2 * s); }
+    g.restore();
+  }
 
   _symbology(p, cam, game, s, col, chase = false) {
     const g = this.g, fm = p.fm;
@@ -237,7 +275,7 @@ export class HUD {
       }
       g.beginPath(); g.moveTo(bx, by - 108 * s); g.lineTo(bx - 5 * s, by - 100 * s); g.lineTo(bx + 5 * s, by - 100 * s); g.closePath(); g.stroke();
       // landing aid: localizer / glideslope to the friendly runway or deck when the gear is down
-      if (fm.gearCmd > 0.5 && !fm.onGround) this._ils(p, game, bx, by, s);
+      if (fm.gearCmd > 0.5 && !fm.onGround && fm.vtol === 'off' && !(p.def.noHook && p.team === 'navy')) this._ils(p, game, bx, by, s);
     }
     // missile seeker circle and lock
     if (p.missiles > 0) {
@@ -374,7 +412,7 @@ export class HUD {
     E.spd.textContent = `${Math.round(fm.V * (kts ? 1.944 : 3.6))} ${kts ? 'kts' : 'km/h'}`;
     E.alt.textContent = `${Math.round(fm.pos.y)} m`;
     const thrPct = Math.round(fm.throttle * 100);
-    E.thr.textContent = fm.engine === 'off' ? 'OFF' : fm.engine === 'starting' ? 'START' : fm.engine === 'dead' ? 'FLAMEOUT' : `${thrPct}%${fm.ab > 0.05 ? ' AB' : ''}`;
+    E.thr.textContent = fm.engine === 'off' ? 'OFF' : fm.engine === 'starting' ? 'START' : fm.engine === 'dead' ? 'FLAMEOUT' : fm.vtol === 'hover' ? `VTOL ${fm.input.lift > 0.02 ? '▲' : fm.input.lift < -0.02 ? '▼' : '–'}` : fm.vtol === 'accel' ? 'STO / CONV' : `${thrPct}%${fm.ab > 0.05 ? ' AB' : ''}`;
     E.thrBar.style.width = `${thrPct}%`; E.thrBar.classList.toggle('ab', fm.ab > 0.05);
     E.gear.textContent = fm.gear > 0.99 ? 'GEAR DOWN' : fm.gear < 0.01 ? 'GEAR UP' : 'GEAR ···';
     E.gear.className = fm.gear > 0.99 ? 'down' : fm.gear < 0.01 ? 'up' : 'moving';

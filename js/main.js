@@ -340,15 +340,30 @@ class Game {
     fm.input.roll = cl(shape(K.roll) + T.roll);
     fm.input.yaw = cl(I.axis('yawLeft', 'yawRight') + (fm.onGround ? T.roll * 0.8 : 0)); // touch: the stick steers the nosewheel on the ground
     fm.input.brake = I.held('brake') ? 1 : 0;
+    if (I.hit('vtol')) { p.toggleVtol(); if (fm.vtol === 'hover') { T.throttle = 0.5; T.thrSet = null; K.lift = 0; } }
+    if (fm.vtol !== 'off') {
+      // jet-borne: the throttle commands climb / sink (the computer runs the engine). Keys: hold to rise or sink,
+      // let go to hold height. Touch lever: centre = hold, above = climb, below = sink.
+      K.lift = ramp(K.lift || 0, I.axis('throttleDown', 'throttleUp'), 3.0);
+      let lift = K.lift;
+      if (T.throttle !== null && !I.held('throttleUp') && !I.held('throttleDown')) { const d = T.throttle - 0.5; lift = Math.abs(d) < 0.08 ? 0 : (d - Math.sign(d) * 0.08) / 0.42; }
+      fm.input.lift = cl(lift);
+      if (I.held('throttleUp') && fm.engine === 'off') fm.startEngine();
+      T.thrSet = null;
+    } else {
+    fm.input.lift = 0;
     if (I.held('throttleUp')) { if (fm.engine === 'off') fm.startEngine(); else if (fm.engine === 'running') fm.throttle = Math.min(1, fm.throttle + dt * 0.32); }
     if (I.held('throttleDown')) fm.throttle = Math.max(0, fm.throttle - dt * 0.42);
     // touch throttle works like a real lever: it stays where you leave it
     if (I.held('throttleUp') || I.held('throttleDown')) T.throttle = null; // keyboard takes over
+    if (p._wasJet) { T.throttle = null; T.thrSet = null; } // just left jet-borne flight: the lever is a throttle again
     if (T.throttle !== null) {
       if (T.thrSet != null && fm.engine === 'running' && !T.thrTouch && Math.abs(fm.throttle - T.thrSet) > 0.02) { T.throttle = null; T.thrSet = null; } // the game moved the throttle (respawn, landing): let go
       else if (fm.engine === 'off' && T.throttle > 0.05) fm.startEngine();
       else if (fm.engine === 'running') { const d = T.throttle - fm.throttle; fm.throttle += Math.sign(d) * Math.min(Math.abs(d), dt * 1.4); T.thrSet = fm.throttle; }
     } else T.thrSet = null;
+    }
+    p._wasJet = fm.vtol !== 'off';
     if (I.hit('gear')) {
       if (fm.onGround && fm.gearCmd > 0.5) p.say('Weight on wheels — gear stays down', 'warn', 1.5);
       else { fm.gearCmd = fm.gearCmd > 0.5 ? 0 : 1; p.say(fm.gearCmd ? 'GEAR DOWN' : 'GEAR UP', 'info', 1.2); }
@@ -369,9 +384,14 @@ class Game {
     let h = '';
     if (fm.engine === 'off') h = `Hold ${k('throttleUp')} to start the engine`;
     else if (fm.engine === 'starting') h = `Engine starting… RPM ${Math.round(fm.rpm * 100)}%<div class="bar"><i style="width:${Math.round(fm.rpm / 0.62 * 100)}%"></i></div>`;
+    else if (p.def.stovl && fm.vtol === 'hover' && !fm.onGround) h = document.body.classList.contains('touch') ? `<b>VTOL</b> · lever: up / <b>hold</b> / down · stick: move and turn · let go to hover · ${k('vtol')} to fly off` : `<b>VTOL</b> · hold ${k('throttleUp')} / ${k('throttleDown')} to rise / sink · ${k('pitchDown')} / ${k('pitchUp')} forward / back · ${k('rollLeft')} ${k('rollRight')} turn · let go to hover · ${k('vtol')} to fly off`;
+    else if (p.def.stovl && fm.vtol === 'hover' && fm.onGround && p.state !== 'repairing') h = `On the ground in VTOL mode — hold ${k('throttleUp')} to lift off vertically, or press ${k('vtol')} and go to full power for a short takeoff`;
+    else if (p.def.stovl && fm.vtol === 'accel') h = fm.onGround ? '<b>SHORT TAKEOFF</b> — the jet leaps off by itself at 140 km/h' : `<b>CONVERTING</b> to wing-borne flight… ${Math.round(fm.V * 3.6)} km/h · nozzle ${Math.round(fm.nozzleAngle * 57.3)}°`;
+    else if (p.def.stovl && fm.onGround && fm.V < 25 && p.state === 'landed' && fm.engine === 'running' && fm.throttle < 0.5) h = `Ready — hold ${k('throttleUp')} to <b>full power</b> for a short takeoff, or press ${k('vtol')} for VTOL mode`;
+    else if (p.def.noHook && !fm.onGround && fm.gearCmd > 0.5 && p.team === 'navy' && fm.vtol === 'off' && fm.pos.distanceTo(this.world.fleet.carrier.pos) < 4000) h = `No tailhook — slow below 450 km/h and press ${k('vtol')}, then hover over the deck and sink down`;
     else if (p.cat && p.cat.phase === 'hold') h = fm.throttle < 0.88 ? `Hold ${k('throttleUp')} to <b>full power</b> — the catapult fires automatically` : `Catapult armed… <b>pull up as you leave the deck</b><div class="bar"><i style="width:${Math.round(p.catReady() * 100)}%"></i></div>`;
     else if (p.state === 'repairing') { const f = p.health; h = `Repairing & rearming… ${Math.round(f * 100)}%<div class="bar"><i style="width:${Math.round(f * 100)}%"></i></div>`; }
-    else if (fm.onGround && fm.V < 5 && p.state === 'landed' && p.team === 'coast') h = `Ready — hold ${k('throttleUp')} for full power, pull ${k('pitchUp')} at 260 km/h`;
+    else if (fm.onGround && fm.V < 5 && p.state === 'landed' && p.team === 'coast' && !p.def.stovl) h = `Ready — hold ${k('throttleUp')} for full power, pull ${k('pitchUp')} at 260 km/h`;
     else if (fm.engine === 'dead') h = 'Engine out — glide to a landing or eject';
     else if (p.gunAmmo === 0 && p.gunReserve > 0 && p.reloading <= 0) h = `Guns empty — reload with ${k('reload')}`;
     else if (p.heavilyDamaged() && !fm.onGround) h = `Heavily damaged — land at your base to repair, or press ${k('eject')} twice to eject`;

@@ -29,6 +29,17 @@ export class Tutorial {
       { text: `Landing: lower the gear (${k('gear')}), then fly to the <b>carrier</b> (west) or the <b>airbase</b> (east, see the radar). Follow the landing box: keep the cross centred and hold the <b>ON SPEED</b> number shown above it.`, hint: `Use ${k('brake')} for air brakes / wheel brakes. Too fast and you overshoot into the sea. On the carrier, the hook catches a wire.`, check: (p) => p.state === 'repairing' || p.state === 'landed' },
       { text: '<b>Flight school complete!</b> You landed safely. Your aircraft is being repaired and rearmed.', hint: touch ? 'Tap ☰ for the menu or keep flying.' : 'Press Esc for the menu or keep flying.', check: () => false },
     ];
+    // F-35B: no catapult or tailhook. It starts at the back of the deck, makes a short takeoff and lands vertically
+    if (game.player?.def.stovl) {
+      this.steps[0].text = 'Welcome to <b>flight school</b>. You are cold and dark at the back of the carrier deck in the <b>F-35B</b>, the jump jet.';
+      this.steps[2] = { text: `Short takeoff: keep <b>holding ${k('throttleUp')}</b> to full power. The F-35B rolls down the deck and its lift fan makes it <b>leap off</b> by itself.`, hint: 'The nozzle swings down and the doors behind the canopy open. It turns back into a normal jet as it speeds up.', check: (p) => !p.fm.onGround && p.fm.airT > 1 };
+      this.steps[3] = { text: 'Climb away: the jet accelerates and stows its lift fan. Then the stick flies it like any jet — climb above <b>140 m</b>.', hint: `${k('pitchUp')} nose up once it says WING-BORNE.`, check: (p) => p.fm.pos.y > 140 && p.fm.vtol === 'off' };
+      const last = this.steps.length - 2;
+      this.steps.splice(last, 1,
+        { text: `Hover: slow below <b>450 km/h</b> and press ${k('vtol')} for <b>VTOL mode</b>. The lift fan opens and the jet slows to a hover by itself.`, hint: 'Air brakes help you slow down first.', check: (p) => p.fm.vtol === 'hover' && p.fm.V < 25 },
+        { text: `Fly the hover: <b>${k('throttleUp')} / ${k('throttleDown')}</b> rise and sink, <b>${k('pitchDown')}</b> moves forward, <b>${k('rollLeft')} ${k('rollRight')}</b> turn on the spot. Let go of everything and it holds still.`, hint: 'The circle under the gunsight shows your drift: keep the dot in the middle.', check: (p) => { const h = p.fm.vtol === 'hover' && !p.fm.onGround; if (!h) this.flags.hov0 = null; else if (this.flags.hov0 == null) this.flags.hov0 = this.game.time; return h && this.game.time - this.flags.hov0 > 8; } },
+        { text: `Vertical landing: hover over the <b>carrier deck</b> (west) or the <b>airbase</b> runway (east) and hold <b>${k('throttleDown')}</b> to sink. The computer slows you right down for the touchdown.`, hint: 'Over the carrier the hover holds still against the moving deck. No wires needed.', check: (p) => p.state === 'repairing' || p.state === 'landed' && p.fm.onGround });
+    }
     this.box = document.querySelector('#tutorialBox');
     this.box.classList.remove('hidden');
     game.input.onKey((code) => { if (game.settings.keys.camera.includes(code)) this.flags.camera = true; });

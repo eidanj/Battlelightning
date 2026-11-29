@@ -12,6 +12,7 @@ import { clamp, lerp, DEG, smoothstep } from './util.js';
 const V3 = THREE.Vector3;
 const _a = new V3(), _b = new V3(), _c = new V3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const _aimQ = new THREE.Quaternion(), _aimI = new THREE.Quaternion(), _aimF = new V3(), _aimL = new V3();
+export const DECK_RUN_Z = 118; // carrier-local z of the F-35B's short-takeoff spot (aft, on the centreline)
 export const COMPS = ['fuselage', 'wingL', 'wingR', 'engine', 'tail'];
 
 function hitSpheres(def) {
@@ -94,6 +95,17 @@ export class Aircraft {
     this.state = 'landed';
     this.syncModel(0);
   }
+  // F-35B on the carrier: no catapult, it parks on the centreline aft and makes a short takeoff run toward the bow
+  placeDeck(cold = false) {
+    const fm = this.fm, c = this.game.world.fleet.carrier;
+    c.toWorld(_a.set(0, c.deckY - this.def.geo.gearMain[1] - 0.12, DECK_RUN_Z), fm.pos);
+    fm.quat.copy(c.quat); fm.vel.copy(c.vel); fm.omega.set(0, 0, 0);
+    fm.gear = 1; fm.gearCmd = 1; fm.flaps = 1; fm.airT = 0; fm.attached = null; fm.arrest = null; fm.vtol = 'off'; fm.nozzleAngle = 0;
+    if (cold) { fm.engine = 'off'; fm.rpm = 0; fm.throttle = 0; } else { fm.engine = 'running'; fm.rpm = 0.62; fm.throttle = 0; }
+    this.cat = null; this.state = 'landed'; this.trapped = false; this.boltered = false; this.deckRun = true;
+    this.syncModel(0);
+  }
+  toggleVtol() { const [msg, kind] = this.fm.toggleVtol(); this.say(msg, kind, 3); }
   attachCatapult(i, cold = false) {
     const fm = this.fm, c = this.game.world.fleet.carrier;
     this.cat = { i, s: 0, v: 0, phase: 'hold', fullT: 0, len: CATS[i].start.distanceTo(CATS[i].end) };
@@ -282,7 +294,7 @@ export class Aircraft {
     let best = null, bestScore = 1e9;
     const cosCone = Math.cos(M.cone * DEG);
     for (const a of this.game.aircraft) {
-      if (!a.alive || a.team === this.team) continue;
+      if (!a.alive || a.team === this.team || a.parked) continue;
       const d = _a.copy(a.fm.pos).sub(fm.pos), dist = d.length();
       if (dist > M.lockRange || dist < 200) continue;
       const c = d.dot(fwd) / dist;
@@ -417,7 +429,7 @@ export class Aircraft {
   update(dt) {
     const fm = this.fm, game = this.game, world = game.world;
     if (this.eject) this._ejectUpdate(dt);
-    if (!this.alive) return;
+    if (!this.alive || this.parked) return; // a parked AI jet is in the hangar being serviced: out of the world entirely
     this.missileCd -= dt; this.flareCd -= dt;
     this.fwd.set(0, 0, -1).applyQuaternion(fm.quat);
     if (this.state !== 'abandoned') { this._guns(dt); this._updateLock(dt); }
@@ -429,7 +441,10 @@ export class Aircraft {
     // physics
     const surfH = world.surface(fm.pos.x, fm.pos.z, fm.pos.y).h;
     const agl = fm.pos.y - surfH;
+    const wasAir = !fm.onGround && fm.airT > 2;
     fm.update(dt, world, agl < 30 || !!fm.attached);
+    if (wasAir && fm.onGround) this.touchdownT = game.time;
+    if (!fm.onGround && fm.airT > 2) this.deckRun = false;
     this._events();
     if (!this.alive) return;
     this._groundChecks(dt, agl);
@@ -446,7 +461,9 @@ export class Aircraft {
         const limit = this.team === 'navy' || this.id === 'f14' || this.id === 'f18' ? 8.5 : 7;
         if (vs > limit) { this.say('HARD LANDING — GEAR COLLAPSED', 'bad', 3); this.crash('hard landing'); return; }
         if (main && vs > 1.2) { for (let i = 0; i < 4; i++) game.fx.puff(fm.pos.clone().add(_a.set((Math.random() - 0.5) * 3, this.def.geo.gearMain[1], 0).applyQuaternion(fm.quat)), _b.set(0, 1, 0), 1.2, 2, 0.8, 0.5, 3); game.audio?.touchdown(fm.pos, vs, this.isPlayer); }
-      } else if (ev[0] === 'ignition' || ev[0] === 'starter' || ev[0] === 'running' || ev[0] === 'flameout') game.audio?.engineEvent(ev[0], this);
+      } else if (ev[0] === 'sto') this.say('SHORT TAKEOFF — lift fan engaged', 'good', 2.5);
+      else if (ev[0] === 'wingborne') this.say('WING-BORNE — lift fan stowed', 'good', 2.5);
+      else if (ev[0] === 'ignition' || ev[0] === 'starter' || ev[0] === 'running' || ev[0] === 'flameout') game.audio?.engineEvent(ev[0], this);
     }
     fm.events.length = 0;
   }
@@ -492,7 +509,11 @@ export class Aircraft {
     // carrier: arresting wires, bolters, rolling off the deck
     if (fm.onGround && fm.surface) {
       const s = fm.surface;
-      if (s.kind === 'deck') {
+      if (s.kind === 'deck' && this.def.noHook) {
+        // no tailhook (F-35B): a fast touchdown just rolls on; land vertically instead
+        const rel = _b.copy(fm.vel).sub(s.ship.vel).length();
+        if (!this.boltered && !this.deckRun && fm.vtol === 'off' && rel > 25 && this.game.time - (this.touchdownT || -99) < 2) { this.boltered = true; this.say('NO TAILHOOK — go around, slow down and press VTOL to land vertically', 'bad', 4); }
+      } else if (s.kind === 'deck') {
         const c = s.ship, loc = s.local;
         const la = LANDING.a, lb = LANDING.b;
         const ax = lb.x - la.x, az = lb.z - la.z, L = Math.hypot(ax, az);
@@ -584,6 +605,21 @@ export class Aircraft {
           const a = Math.random() * Math.PI * 2, r = this.radius * 0.35;
           const p = _a.set(Math.cos(a) * r, Math.sin(a) * r * 0.7, -1 + Math.random() * 2).applyQuaternion(q).add(fm.pos);
           fx.smoke.emit(p.x, p.y, p.z, fm.vel.x * 0.98, fm.vel.y * 0.98, fm.vel.z * 0.98, 0.18, 2.5, 4, 0.95, 0.95, 0.97, 0.35, 12, 0, 0, 0);
+        }
+      }
+    }
+    // jet-borne downwash: dust, deck steam or sea spray blasting out from under a hovering F-35B
+    if (fm.jetborne > 0.3 && fm.rpm > 0.75 && fm.jetActive && agl < 30) {
+      this.washT = (this.washT || 0) - dt;
+      if (this.washT <= 0) {
+        this.washT = 0.04 / Math.max(0.5, fx.q);
+        const s = this.game.world.surface(fm.pos.x, fm.pos.z, fm.pos.y), k = 1 - Math.max(0, agl) / 30;
+        for (let i = 0; i < 3; i++) {
+          const a = Math.random() * Math.PI * 2, sp = 9 + Math.random() * 16 * k, r0 = 1.5 + Math.random() * 2;
+          const p = _a.set(fm.pos.x + Math.cos(a) * r0, s.h + 0.5, fm.pos.z + Math.sin(a) * r0);
+          const v = _b.set(Math.cos(a) * sp + s.vx, 0.8 + Math.random() * 2.2, Math.sin(a) * sp + s.vz);
+          if (s.kind === 'water') fx.spray(p, v.setY(2.5 + Math.random() * 5 * k), 1.6 + 2 * k, 1.3);
+          else fx.puff(p, v, 0.9 + k, 1.4 + Math.random() * 0.6, s.kind === 'grass' ? 0.4 : 0.75, 0.12 + 0.3 * k, 3.5);
         }
       }
     }

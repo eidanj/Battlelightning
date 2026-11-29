@@ -14,17 +14,20 @@ const PAINT = {
   a10coast: { base: 0x6d7782, under: 0x87909a, dark: 0x4a525a, band: 0xb3242a },
   f22navy: { base: 0xffffff, under: 0xeceef0, dark: 0x4d5258, band: 0x1d4f9c },
   f22coast: { base: 0xffffff, under: 0xe9ecf1, dark: 0x4a525c, band: 0xb3242a },
+  // F-35: dark low-visibility grey radar-absorbent coating; the coast wing's jets are a shade lighter
+  f35navy: { base: 0x5f656c, under: 0x6a7077, dark: 0x3c4248, band: 0x1d4f9c },
+  f35coast: { base: 0x6d747b, under: 0x7a8188, dark: 0x464d54, band: 0xb3242a },
 };
 const matCache = {};
 function materials(team, id) {
-  const raptor = id === 'f22';
-  const key = team + (id === 'a10' ? 'a' : raptor ? 'r' : id === 'f16' ? 'v' : '');
+  const raptor = id === 'f22', lightning = AIRCRAFT[id]?.family === 'f35', stealth = raptor || lightning;
+  const key = team + (id === 'a10' ? 'a' : raptor ? 'r' : lightning ? 'j' : id === 'f16' ? 'v' : '');
   if (matCache[key]) return matCache[key];
-  const p = PAINT[id === 'a10' ? 'a10' + team : raptor ? 'f22' + team : team];
-  const camo = team === 'coast' && id !== 'a10' && !raptor;
+  const p = PAINT[id === 'a10' ? 'a10' + team : raptor ? 'f22' + team : lightning ? 'f35' + team : team];
+  const camo = team === 'coast' && id !== 'a10' && !stealth;
   const map = raptor ? (team === 'coast' ? TEX.raptorC : TEX.raptor) : camo ? TEX.camo : TEX.panel;
-  // the F-22's radar-absorbent coating has a faint metallic sheen
-  const skin = new THREE.MeshStandardMaterial({ color: p.base, map, normalMap: TEX.panelN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: raptor ? 0.8 : 0.85, metalness: raptor ? 0.22 : 0.25, roughnessMap: TEX.panelR, envMapIntensity: 0.9 });
+  // stealth jets' radar-absorbent coating has a faint metallic sheen
+  const skin = new THREE.MeshStandardMaterial({ color: p.base, map, normalMap: TEX.panelN, normalScale: new THREE.Vector2(0.6, 0.6), roughness: stealth ? 0.8 : 0.85, metalness: stealth ? 0.22 : 0.25, roughnessMap: TEX.panelR, envMapIntensity: 0.9 });
   const m = {
     skin,
     under: skin.clone(),
@@ -33,7 +36,7 @@ function materials(team, id) {
     radome: new THREE.MeshStandardMaterial({ color: 0x8c9097, roughness: 0.45, metalness: 0.1 }),
     nozzle: new THREE.MeshStandardMaterial({ color: 0x5a524a, roughness: 0.42, metalness: 0.9, normalMap: TEX.panelN, side: THREE.DoubleSide }),
     nozzleIn: new THREE.MeshStandardMaterial({ color: 0x1b1715, roughness: 0.7, metalness: 0.6, emissive: 0xff5a10, emissiveIntensity: 0 }),
-    glass: new THREE.MeshPhysicalMaterial({ color: raptor ? 0xd9b04e : id === 'f16' ? 0xe8d6a8 : 0xd8e4ea, roughness: 0.04, metalness: 0.0, transparent: true, opacity: raptor ? 0.32 : 0.22, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false, clearcoat: 1 }),
+    glass: new THREE.MeshPhysicalMaterial({ color: raptor ? 0xd9b04e : lightning ? 0xc9b27a : id === 'f16' ? 0xe8d6a8 : 0xd8e4ea, roughness: 0.04, metalness: 0.0, transparent: true, opacity: raptor ? 0.32 : lightning ? 0.28 : 0.22, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false, clearcoat: 1 }),
     frame: new THREE.MeshStandardMaterial({ color: 0x3e4247, roughness: 0.5, metalness: 0.5 }),
     tire: new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9 }),
     strut: new THREE.MeshStandardMaterial({ color: 0xd9dadc, roughness: 0.35, metalness: 0.7 }),
@@ -136,6 +139,27 @@ function rectNozzle(m, r, len = 1.3) {
   const flame = new THREE.Mesh(new THREE.ConeGeometry(r * 0.72, r * 9, 16, 1, true), abMat);
   flame.rotation.x = Math.PI / 2; flame.position.z = len * 0.45 + r * 4.5; flame.visible = false; flame.renderOrder = 6; vec.add(flame);
   g.userData = { flame, inner, r, vec };
+  return g;
+}
+// F-35B three-bearing swivel nozzle: three duct segments, each turning a third of the way, curl the exhaust from
+// straight back to straight down (up to 95 degrees) for jet-borne flight
+function swivelNozzle(m, r, len = 1.3) {
+  const g = new THREE.Group();
+  const L = len / 3, segs = [];
+  let parent = g;
+  for (let i = 0; i < 3; i++) {
+    const seg = new THREE.Group(); seg.position.z = i ? L : 0; parent.add(seg);
+    const rr = r * (1.03 - i * 0.05);
+    const duct = mesh(lathe([[rr, 0], [rr * 0.99, L * 0.5], [rr * 0.96, L]], 20), m.nozzle); duct.rotation.x = Math.PI / 2; seg.add(duct);
+    const ring = mesh(new THREE.TorusGeometry(rr * 0.985, rr * 0.03, 6, 24), m.dark); ring.position.z = 0.02; seg.add(ring); // bearing joint
+    segs.push(seg); parent = seg;
+  }
+  const tip = new THREE.Group(); tip.position.z = L; parent.add(tip);
+  const lip = mesh(new THREE.TorusGeometry(r * 0.86, r * 0.035, 6, 24), m.nozzle); tip.add(lip);
+  const inner = mesh(new THREE.CircleGeometry(r * 0.83, 20), m.nozzleIn); inner.position.z = -L * 0.5; tip.add(inner);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(r * 0.72, r * 9, 16, 1, true), abMat);
+  flame.rotation.x = Math.PI / 2; flame.position.z = r * 4.5; flame.visible = false; flame.renderOrder = 6; tip.add(flame);
+  g.userData = { flame, inner, r, segs };
   return g;
 }
 function gearLeg(m, attachY, wheelY, r, main, twin = false) {
@@ -327,6 +351,10 @@ const SPECS = {
     return { nozzles: [[-0.82, 0.08, 9.3, 0.55], [0.82, 0.08, 9.3, 0.55]], gun: [1.05, 0.42, -2.6], rectNozzles: true };
   },
 
+  f35a(m, P) { return f35(m, P, 'a'); },
+  f35b(m, P) { return f35(m, P, 'b'); },
+  f35c(m, P) { return f35(m, P, 'c'); },
+
   a10(m, P) {
     P.fuselage.add(mesh(loft([
       { z: -8.05, w: 0.3, h: 0.32, y: -0.2 }, { z: -7.3, w: 0.62, h: 0.66, hb: 0.6, y: -0.06 }, { z: -6.2, w: 0.82, h: 0.92, hb: 0.78, y: 0.12 },
@@ -361,7 +389,79 @@ const SPECS = {
   },
 };
 
-const COCKPIT_BOX = { f22: [1.02, 0.75, 2.7, 0.42, -5.15], f16: [0.98, 0.75, 2.3, 0.115, -3.6], f14: [1.42, 0.85, 4.0, 0.345, -4.3], f18: [1.2, 0.8, 2.5, 0.24, -4.15], su27: [1.44, 0.85, 3.1, 0.425, -6.15], a10: [1.4, 0.9, 2.3, 0.39, -5.05] };
+// F-35 Lightning II. Chined nose, frameless gold-tinted canopy, diverterless (DSI) intakes beside the cockpit, a wide
+// flat body blended into a trapezoidal wing, twin canted fins and one big round nozzle. 'b' adds the STOVL hardware:
+// the lift-fan bay behind the canopy with its big upper door, auxiliary inlet doors, lower fan doors, roll-post doors
+// under the wings and the swivel nozzle. 'c' has the bigger carrier wing and tailplane and a twin nose wheel.
+function f35(m, P, v) {
+  const B = v === 'b', C = v === 'c';
+  const fanZ0 = -3.4, fanZ1 = -2.0, fanY = 1.09;
+  // a deep, chunky body: the spine rises behind the canopy over the lift fan / fuel tanks
+  P.fuselage.add(mesh(loft([
+    { z: -7.95, w: 0.03, h: 0.03, y: 0.0 }, { z: -7.45, w: 0.46, h: 0.36, hb: 0.3, y: 0.0, n: 1.5, nb: 1.5 }, { z: -6.5, w: 0.78, h: 0.62, hb: 0.52, y: 0.05, n: 1.6, nb: 1.7 },
+    { z: -5.4, w: 1.0, h: 0.78, hb: 0.66, y: 0.08, n: 1.9, nb: 1.9 }, { z: -4.3, w: 1.26, h: 0.84, hb: 0.72, y: 0.1, n: 2.3, nb: 2.2 }, { z: fanZ0, w: 1.55, h: 0.98, hb: 0.78, y: 0.1, n: 2.6, nb: 2.6 },
+    { z: -2.7, w: 1.75, h: 1.0, hb: 0.8, y: 0.1, n: 2.9, nb: 2.9 }, { z: fanZ1, w: 1.86, h: 0.98, hb: 0.8, y: 0.1, n: 3.1, nb: 3.1 }, { z: -1.0, w: 1.95, h: 0.92, hb: 0.8, y: 0.09, n: 3.3, nb: 3.3 },
+    { z: 1.2, w: 1.97, h: 0.8, hb: 0.78, y: 0.07, n: 3.4, nb: 3.4 }, { z: 3.4, w: 1.72, h: 0.68, hb: 0.7, y: 0.05, n: 3.2, nb: 3.2 }, { z: 5.2, w: 1.28, h: 0.6, hb: 0.62, y: 0.04, n: 2.8, nb: 2.8 },
+    { z: 6.3, w: 0.82, h: 0.64, hb: 0.62, y: 0.02, n: 2.2, nb: 2.2 }, { z: 6.85, w: 0.65, h: 0.64, hb: 0.64, y: 0.02 },
+  ], { seg: 36, open: [{ z0: -6.0, z1: -3.6, a0: Math.PI * 0.72, a1: Math.PI * 1.28 }, ...(B ? [{ z0: fanZ0 + 0.05, z1: fanZ1 - 0.05, a0: Math.PI * 0.9, a1: Math.PI * 1.1 }] : [])] }), m.skin));
+  // radome tip (same coating, darker)
+  P.fuselage.add(mesh(loft([{ z: -8.25, w: 0.012, h: 0.012, y: 0.0 }, { z: -7.95, w: 0.05, h: 0.045, y: 0.0 }, { z: -7.43, w: 0.45, h: 0.35, hb: 0.29, y: 0.0, n: 1.5, nb: 1.5 }], { seg: 20, sub: 2 }), m.dark));
+  // electro-optical targeting window under the nose
+  const eots = mesh(new THREE.SphereGeometry(0.16, 12, 8), m.glass); eots.scale.set(1, 0.6, 1.6); eots.position.set(0, -0.3, -6.9); P.fuselage.add(eots);
+  for (const s of [-1, 1]) {
+    // chine running from the nose into the intake shoulders
+    P.fuselage.add(mesh(wingPanel({ root: [0.55, 0.1, -7.3], span: 0.62, rootChord: 4.2, tipChord: 0.4, sweep: 78 * DEG, tRoot: 0.02, mirror: s < 0, nChord: 8, nSpan: 3 }), m.skin));
+    // diverterless supersonic inlet: a bump on the fuselage side and a raked, caret-shaped mouth beside the cockpit
+    P.engine.add(mesh(loft([{ z: -4.65, w: 0.3, h: 0.5, hb: 0.46, y: -0.08, x: s * 1.18, n: 1.5, nb: 1.5 }, { z: -3.5, w: 0.4, h: 0.58, hb: 0.52, y: -0.04, x: s * 1.3, n: 2 },
+      { z: -1.8, w: 0.42, h: 0.6, hb: 0.56, y: 0.0, x: s * 1.3, n: 2.4 }, { z: 0.2, w: 0.34, h: 0.5, hb: 0.5, y: 0.02, x: s * 1.14, n: 2.6 }], { seg: 20 }), m.skin));
+    const mouth = mesh(new THREE.PlaneGeometry(0.56, 0.92), m.black); mouth.position.set(s * 1.19, -0.08, -4.62); mouth.rotation.set(0, Math.PI + s * 0.32, 0); P.engine.add(mouth);
+    const bump = mesh(new THREE.SphereGeometry(0.3, 14, 10), m.skin); bump.scale.set(0.55, 1.0, 1.8); bump.position.set(s * 0.98, -0.02, -4.7); P.engine.add(bump);
+  }
+  // trapezoidal wing: 34 deg leading edge, trailing edge swept forward; the C's is bigger with a wing-fold line
+  const wing = C ? { root: [1.72, 0.02, -1.95], span: 4.83, rootChord: 5.75, tipChord: 2.1, sweep: 33 * DEG, dihedral: -2 * DEG, tRoot: 0.045, tTip: 0.035, nChord: 12 }
+    : { root: [1.72, 0.02, -1.75], span: 3.63, rootChord: 5.2, tipChord: 1.45, sweep: 34 * DEG, dihedral: -2 * DEG, tRoot: 0.045, tTip: 0.035, nChord: 12 };
+  const ail = C ? { c: 0.76, s0: 0.1, s1: 0.94 } : { c: 0.74, s0: 0.08, s1: 0.9 };
+  P.ailR = addWing(P.wingR, wing, m.skin, ail);
+  P.ailL = addWing(P.wingL, { ...wing, mirror: true }, m.skin, ail);
+  if (C) for (const s of [-1, 1]) { const fold = mesh(new THREE.BoxGeometry(0.03, 0.012, 3.1), m.dark); fold.position.set(s * 4.6, 0.065, 0.25); fold.rotation.y = -s * 0.1; (s > 0 ? P.wingR : P.wingL).add(fold); }
+  // all-moving stabilators
+  const stab = { root: [-0.1, 0, -1.25], span: C ? 2.62 : 2.3, rootChord: C ? 2.55 : 2.25, tipChord: C ? 1.05 : 0.9, sweep: 40 * DEG, tRoot: 0.035 };
+  P.stabR = new THREE.Group(); P.stabR.position.set(1.2, 0.0, 6.1); P.stabR.add(mesh(wingPanel(stab), m.skin)); P.tail.add(P.stabR);
+  P.stabL = new THREE.Group(); P.stabL.position.set(-1.2, 0.0, 6.1); P.stabL.add(mesh(wingPanel({ ...stab, mirror: true }), m.skin)); P.tail.add(P.stabL);
+  // twin fins canted 25 deg outward
+  P.rudders = [];
+  for (const s of [-1, 1]) {
+    const f = vfin({ root: [s * 1.22, 0.62, 3.75], span: 2.05, rootChord: 2.7, tipChord: 1.05, sweep: 33 * DEG, tRoot: 0.04 }, m.skin, 25 * DEG, s);
+    P.tail.add(f.g); P.rudders.push(f.rud);
+    const ins = insignia(P.tail, m, s * 1.76, 1.6, 5.05, 0.58, s * Math.PI / 2); ins.rotation.order = 'ZYX'; ins.rotation.z = -s * 25 * DEG;
+  }
+  insignia(P.wingR, m, 3.9, 0.075, 0.6, 0.9, 0, 0).rotation.set(-Math.PI / 2, 0, 0);
+  // frameless one-piece canopy
+  P.canopy.add(mesh(loft([{ z: -6.2, w: 0.05, h: 0.03, y: 0.7 }, { z: -5.65, w: 0.5, h: 0.48, y: 0.7 }, { z: -4.85, w: 0.62, h: 0.68, y: 0.7 }, { z: -4.0, w: 0.6, h: 0.64, y: 0.7 }, { z: -3.5, w: 0.46, h: 0.44, y: 0.7 }, { z: -3.15, w: 0.14, h: 0.12, y: 0.7 }], { seg: 24, angle: [Math.PI / 2, Math.PI * 1.5] }), m.glass));
+  P.canopy.add(frameArch(m, -3.55, 0.7, 0.47, 0.45)); // the one canopy bow, behind the pilot's head
+  // gun: the A has it inside the left shoulder, the B and C carry a stealthy pod on the centreline
+  if (v === 'a') { const hump = mesh(new THREE.SphereGeometry(0.22, 12, 8), m.skin); hump.scale.set(0.8, 0.5, 3.2); hump.position.set(-0.98, 0.36, -1.9); P.fuselage.add(hump); const mz = mesh(new THREE.CircleGeometry(0.05, 10), m.black); mz.position.set(-0.98, 0.42, -2.6); mz.rotation.y = Math.PI; P.fuselage.add(mz); }
+  else P.fuselage.add(mesh(loft([{ z: -2.7, w: 0.02, h: 0.02, y: -0.86 }, { z: -2.2, w: 0.17, h: 0.12, hb: 0.16, y: -0.86, n: 1.6 }, { z: 0.2, w: 0.2, h: 0.12, hb: 0.2, y: -0.86, n: 1.8 }, { z: 0.9, w: 0.06, h: 0.06, y: -0.82 }], { seg: 16 }), m.skin));
+  if (B) {
+    // lift fan: a dark well with a two-stage fan, under a big door hinged at its back edge
+    const fz = (fanZ0 + fanZ1) / 2, fr = 0.6;
+    const well = mesh(new THREE.CylinderGeometry(fr, fr, 0.62, 28, 1, true), m.black); well.position.set(0, fanY - 0.32, fz); P.fuselage.add(well);
+    const disk = mesh(new THREE.CircleGeometry(fr, 28), m.dark); disk.rotation.x = -Math.PI / 2; disk.position.set(0, fanY - 0.5, fz); P.fuselage.add(disk);
+    P.fan = new THREE.Group(); P.fan.position.set(0, fanY - 0.46, fz); P.fuselage.add(P.fan);
+    for (let i = 0; i < 14; i++) { const bl = mesh(new THREE.BoxGeometry(0.1, 0.02, fr * 0.86), m.nozzle); bl.position.z = fr * 0.47; bl.rotation.z = 0.5; const arm = new THREE.Group(); arm.rotation.y = i / 14 * Math.PI * 2; arm.add(bl); P.fan.add(arm); }
+    const hub = mesh(new THREE.SphereGeometry(0.16, 12, 8), m.dark); hub.scale.y = 0.5; P.fan.add(hub);
+    const door = mesh(new THREE.BoxGeometry(fr * 2.12, 0.035, fanZ1 - fanZ0 + 0.06), m.skin); door.position.z = -(fanZ1 - fanZ0) / 2 - 0.03;
+    P.fanDoor = new THREE.Group(); P.fanDoor.position.set(0, fanY + 0.01, fanZ1); P.fanDoor.add(door); P.fuselage.add(P.fanDoor);
+    // auxiliary inlet doors behind it, the lower fan doors underneath, roll-post doors under the wings
+    P.auxDoors = [-1, 1].map((s) => { const d = mesh(new THREE.BoxGeometry(0.4, 0.025, 0.55), m.skin); d.position.z = -0.27; const h = new THREE.Group(); h.position.set(s * 0.3, fanY - 0.06, -1.1); h.add(d); P.fuselage.add(h); return h; });
+    P.lowDoors = [-1, 1].map((s) => { const d = mesh(new THREE.BoxGeometry(0.6, 0.025, 1.25), m.under); d.position.x = -s * 0.3; const h = new THREE.Group(); h.position.set(s * 0.62, -0.71, fz); h.add(d); P.fuselage.add(h); return { h, s }; });
+    P.postDoors = [-1, 1].map((s) => { const d = mesh(new THREE.BoxGeometry(0.34, 0.02, 0.3), m.under); d.position.z = -0.15; const h = new THREE.Group(); h.position.set(s * 3.2, -0.04, 1.2); h.add(d); (s > 0 ? P.wingR : P.wingL).add(h); return h; });
+  }
+  const nz = B ? [[0, 0.02, 7.2, 0.56]] : [[0, 0.02, 7.45, 0.58]];
+  return { nozzles: nz, gun: v === 'a' ? [-0.98, 0.42, -2.2] : [0, -0.94, -1.6], swivel: B };
+}
+
+const COCKPIT_BOX = { f35a: [1.0, 0.72, 2.45, 0.34, -4.75], f35b: [1.0, 0.72, 2.45, 0.34, -4.75], f35c: [1.0, 0.72, 2.45, 0.34, -4.75], f22: [1.02, 0.75, 2.7, 0.42, -5.15], f16: [0.98, 0.75, 2.3, 0.115, -3.6], f14: [1.42, 0.85, 4.0, 0.345, -4.3], f18: [1.2, 0.8, 2.5, 0.24, -4.15], su27: [1.44, 0.85, 3.1, 0.425, -6.15], a10: [1.4, 0.9, 2.3, 0.39, -5.05] };
 function frameArch(m, z, y, w, h) {
   const curve = new THREE.EllipseCurve(0, 0, w, h, 0, Math.PI, false, 0);
   const pts = curve.getPoints(20).map((p) => new THREE.Vector3(p.x, p.y + y, z));
@@ -385,12 +485,12 @@ export function buildAircraft(id, team = 'navy', opts = {}) {
     const ck = COCKPIT_BOX[id]; tub.scale.set(ck[0], ck[1], ck[2]); tub.position.set(0, ck[3], ck[4]); P.fuselage.add(tub);
   }
   // nozzles
-  P.nozzles = info.nozzles.map(([x, y, z, r]) => { const n = (info.rectNozzles ? rectNozzle : nozzle)(m, r, r * 1.8); n.position.set(x, y, z - r * 0.9); P.engine.add(n); return n; });
+  P.nozzles = info.nozzles.map(([x, y, z, r]) => { const n = (info.rectNozzles ? rectNozzle : info.swivel ? swivelNozzle : nozzle)(m, r, r * 1.8); n.position.set(x, y, z - r * 0.9); P.engine.add(n); return n; });
   // landing gear (nose folds forward, mains fold inward)
   const wr = g.wheelR;
   const mkLeg = (pos, r, main, side) => {
     const attachY = main ? Math.min(-0.45, pos[1] + 1.25) : Math.min(-0.42, pos[1] + 1.2);
-    const leg = gearLeg(m, attachY, pos[1], r, main, !main && (id === 'f14' || id === 'f18'));
+    const leg = gearLeg(m, attachY, pos[1], r, main, !main && (id === 'f14' || id === 'f18' || id === 'f35c'));
     const piv = new THREE.Group(); piv.position.set(pos[0], attachY, pos[2]); piv.add(leg); P.fuselage.add(piv);
     const door = mesh(new THREE.BoxGeometry(main ? 0.55 : 0.36, 0.02, main ? 1.3 : 1.1), m.under);
     const dp = new THREE.Group(); dp.position.set(pos[0] + (main ? side * 0.32 : 0.18), attachY + 0.02, pos[2]); door.position.x = main ? -side * 0.28 : -0.18; dp.add(door); P.fuselage.add(dp);
@@ -400,8 +500,10 @@ export function buildAircraft(id, team = 'navy', opts = {}) {
   mkLeg([-g.gearMain[0], g.gearMain[1], g.gearMain[2]], wr[1], true, -1);
   mkLeg(g.gearMain, wr[1], true, 1);
   // tail hook
-  const hook = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.6), m.dark); hook.position.z = 0.8;
-  P.hook = new THREE.Group(); P.hook.position.set(g.hook[0], g.hook[1], g.hook[2] - 1.4); P.hook.add(hook); P.fuselage.add(P.hook);
+  if (!def.noHook) {
+    const hook = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.6), m.dark); hook.position.z = 0.8;
+    P.hook = new THREE.Group(); P.hook.position.set(g.hook[0], g.hook[1], g.hook[2] - 1.4); P.hook.add(hook); P.fuselage.add(P.hook);
+  }
   // missiles on their rails
   P.missiles = g.missiles.map(([x, y, z]) => { const ms = missileModel(m); ms.position.set(x, y, z); const host = Math.abs(x) > 2.4 && id !== 'f14' ? (x > 0 ? P.wingR : P.wingL) : P.fuselage; host.add(ms); return ms; });
   if (id === 'f14') { P.missiles[2].parent.remove(P.missiles[2]); P.missiles[3].parent.remove(P.missiles[3]); P.fuselage.add(P.missiles[2], P.missiles[3]); }
@@ -434,7 +536,16 @@ export function buildAircraft(id, team = 'navy', opts = {}) {
       if (!fm.dmg.gearOk) gr.piv.visible = false;
     }
     for (const d of P.doors) { const open = Math.min(1, gp * 4) * (gp < 0.999 ? 1 : 0.85); d.dp.rotation.z = d.main ? d.side * open * 1.45 : open * 1.4; }
-    P.hook.rotation.x = fm.gearCmd > 0.5 ? -0.55 : 0;
+    if (P.hook) P.hook.rotation.x = fm.gearCmd > 0.5 ? -0.55 : 0;
+    // F-35B: doors open as the lift system engages, the fan spins with it, and the nozzle curls down
+    if (P.fanDoor) {
+      const k = fm.jetDoors || 0;
+      P.fanDoor.rotation.x = k * 1.15;
+      for (const d of P.auxDoors) d.rotation.x = k * 0.75;
+      for (const d of P.lowDoors) d.h.rotation.z = d.s * k * 1.25;
+      for (const d of P.postDoors) d.rotation.x = -k * 1.2;
+      P.fan.rotation.y -= dt * (fm.fanRpm || 0) * 70;
+    }
     // engine glow and afterburner
     const tvc = !!def.aero.tv;
     for (const n of P.nozzles) {
@@ -443,8 +554,11 @@ export function buildAircraft(id, team = 'navy', opts = {}) {
       // cold engine: no glow; a turbofan without afterburner (A-10) only warms faintly
       u.inner.material.emissiveIntensity = (info.noAB ? 0.03 : 0.2) * Math.min(1, fm.rpm / 0.6) + hot * (info.noAB ? 0.05 : 1.2) + fm.ab * 6;
       if (u.vec) { const d = tvc ? clamp(-(fm.tvDeflect || 0) * 0.32 + s.pitch * 0.12, -0.35, 0.35) : 0; u.vec.rotation.x += (d - u.vec.rotation.x) * Math.min(1, dt * 8); }
-      u.flame.visible = fm.ab > 0.02;
-      if (u.flame.visible) { const k = 0.5 + 0.5 * fm.ab; u.flame.scale.set(k, 0.6 + 0.6 * fm.ab + Math.random() * 0.06, k); }
+      if (u.segs) { const a = (fm.nozzleAngle || 0) / 3; for (const sg of u.segs) sg.rotation.x += (a - sg.rotation.x) * Math.min(1, dt * 10); }
+      // jet-borne (F-35B hovering): a short, hot exhaust plume blasting down out of the swivel nozzle
+      const jet = (fm.jetborne || 0) * Math.max(0, (fm.rpm - 0.7) / 0.3);
+      u.flame.visible = fm.ab > 0.02 || jet > 0.1;
+      if (u.flame.visible) { const k = fm.ab > 0.02 ? 0.5 + 0.5 * fm.ab : 0.42 * jet; u.flame.scale.set(k, fm.ab > 0.02 ? 0.6 + 0.6 * fm.ab + Math.random() * 0.06 : 0.45 * jet + Math.random() * 0.04, k); }
     }
     // strobe
     if (P.nav) P.nav[2].visible = (t % 1.2) < 0.08;

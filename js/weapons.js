@@ -83,7 +83,7 @@ export class Weapons {
       if (!dead) {
         const own = this.owner[i];
         for (const a of planes) {
-          if (!a.alive || a === own || (own && own.team === a.team && !own.isGround)) continue;
+          if (!a.alive || a.parked || a === own || (own && own.team === a.team && !own.isGround)) continue;
           if (own && own.isGround && own.team === a.team) continue;
           const dx = a.fm.pos.x - nx, dy = a.fm.pos.y - ny, dz = a.fm.pos.z - nz;
           const r = a.radius + 40;
@@ -141,7 +141,7 @@ export class Weapons {
     G.fx.flak(p);
     G.audio?.flak(p);
     for (const a of G.aircraft) {
-      if (!a.alive || (owner && a.team === owner.team)) continue;
+      if (!a.alive || a.parked || (owner && a.team === owner.team)) continue;
       const d = a.fm.pos.distanceTo(p);
       if (d < FLAK.burst) {
         const k = 1 - d / FLAK.burst;
@@ -231,7 +231,7 @@ export class Weapons {
     G.audio?.explosion(m.pos, 0.8);
     let best = null, bestK = 0;
     for (const a of G.aircraft) {
-      if (!a.alive || a.team === m.team) continue;
+      if (!a.alive || a.parked || a.team === m.team) continue;
       const d = a.fm.pos.distanceTo(m.pos);
       if (d < MISSILE.blast + a.radius) {
         // full effect within ~4 m of the airframe, half at ~14 m, never below a quarter inside the blast

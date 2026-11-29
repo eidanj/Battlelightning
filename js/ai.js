@@ -269,6 +269,8 @@ export class AIPilot {
     for (const a of this.game.aircraft) if (a.ai?.target) counts.set(a.ai.target, (counts.get(a.ai.target) || 0) + 1);
     for (const a of this.game.aircraft) {
       if (!a.alive || a.team === p.team || a.parked || a.state === 'catapult' || a.ejected) continue;
+      // no spawn camping: a jet sitting on its own deck or runway (starting up, repairing) is left alone
+      if (a.fm.onGround && a.fm.V < 30 && this.game.world.isFriendlyBase(a.fm.surface, a.team)) continue;
       const d = a.fm.pos.distanceTo(pos);
       if (d > 11000) continue;
       const ang = 1 - _b.copy(a.fm.pos).sub(pos).normalize().dot(p.fwd);

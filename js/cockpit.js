@@ -24,7 +24,10 @@ const STYLE = {
   f14: { glass: false, twin: true, side: false, paint: '#474c50', panel: '#1d1f22', wall: '#4a4f53', label: '#eceee8', seed: 14 },
   su27: { glass: false, twin: true, side: false, rus: true, paint: '#3b736c', panel: '#2c615c', wall: '#3d7770', label: '#f2f2ea', seed: 27 },
   a10: { glass: false, twin: true, side: false, paint: '#4b5054', panel: '#1e2023', wall: '#4d5256', label: '#eceee8', seed: 10 },
+  // F-35: one huge touchscreen, side-stick, frameless canopy and no HUD glass (the symbology is in the helmet)
+  f35a: { glass: true, twin: false, side: true, bubble: true, hmd: true, paint: '#3a3f44', panel: '#141619', wall: '#3c4146', label: '#e6eaec', seed: 35 },
 };
+STYLE.f35b = { ...STYLE.f35a, seed: 36 }; STYLE.f35c = { ...STYLE.f35a, seed: 37 };
 // instrument panel layouts in canvas pixels (1024 × 512 over 0.76 × 0.38 m)
 const LAYOUT = {
   f22: [
@@ -92,6 +95,14 @@ const LAYOUT = {
     { k: 'lights', x: 40, y: 400, cols: 4, rows: 2, w: 68, h: 22 },
   ],
 };
+// F-35 panoramic cockpit display: one 20 x 8 inch touchscreen split into portals (the B shows its STOVL page)
+LAYOUT.f35a = [
+  { k: 'pcd', x: 30, y: 46, w: 964, h: 342, pages: ['pfd', 'sit', 'eng', 'wpn'] },
+  { k: 'lights', x: 368, y: 418, cols: 4, rows: 2, w: 66, h: 22 },
+  { k: 'switches', x: 40, y: 410, w: 280, h: 84 }, { k: 'switches', x: 704, y: 410, w: 280, h: 84 },
+];
+LAYOUT.f35b = [{ ...LAYOUT.f35a[0], pages: ['pfd', 'sit', 'stovl', 'wpn'] }, ...LAYOUT.f35a.slice(1)];
+LAYOUT.f35c = LAYOUT.f35a;
 const CAUTIONS = ['GEAR', 'HOOK', 'STALL', 'ENG', 'FUEL', 'AB', 'BRK', 'MSL', 'OVHT', 'HYD', 'GEN', 'OXY'];
 const CAUTIONS_RU = ['ШАССИ', 'КРЮК', 'СРЫВ', 'ДВИГ', 'ТОПЛ', 'ФОРС', 'ТОРМ', 'РАКЕТ'];
 
@@ -180,7 +191,9 @@ export class Cockpit {
     // AOA indexer: slow (green) / on speed (amber) / fast (red)
     this.aoaLights = [0x31ff6a, 0xffb21a, 0xff3a2a].map((col, i) => add(new THREE.BoxGeometry(0.016, 0.01, 0.008), lightMat(col), eye.x - 0.13, eye.y - 0.15 - i * 0.013, eye.z - 0.735, -0.4));
     add(new THREE.BoxGeometry(0.026, 0.05, 0.01), M.bezel, eye.x - 0.13, eye.y - 0.162, eye.z - 0.74, -0.4);
-    // HUD: body, control panel face, combiner glass on two posts
+    // HUD: body, control panel face, combiner glass on two posts (none on the F-35: its HUD is in the helmet)
+    if (S.hmd) { this.combiner = null; this._hmdSkip = true; }
+    if (!S.hmd) {
     add(new RoundedBoxGeometry(0.17, 0.055, 0.15, 2, 0.008), M.frame, eye.x, eye.y - 0.18, eye.z - 0.73);
     add(new THREE.BoxGeometry(0.15, 0.026, 0.008), M.button, eye.x, eye.y - 0.186, eye.z - 0.653, -0.3);
     // combiner sized to the symbology's clip area (hud.js: x ±0.12, y −0.07…0.13 in the glass's frame), with the
@@ -193,6 +206,7 @@ export class Cockpit {
     if (!S.glass) { const c2 = comb.clone(); c2.position.z -= 0.02; c2.position.y += 0.005; g.add(c2); }
     add(new THREE.BoxGeometry(0.262, 0.012, 0.012), M.frame, eye.x, eye.y + 0.071, eye.z - 0.687, 0.25);
     this.combiner = comb;
+    }
 
     // ---- side consoles: drawn switch panels with matching 3D knobs/toggles/guards
     for (const sd of [-1, 1]) {
@@ -276,7 +290,7 @@ export class Cockpit {
       const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.03, 6), mirBack); stalk.rotation.z = Math.PI / 2; stalk.position.set(0.045 * Math.sign(-ry || 1), 0, -0.004); m.add(stalk);
       return m;
     };
-    if (id !== 'f16' && id !== 'f22') {
+    if (!S.bubble && id !== 'f16' && id !== 'f22') {
       // windscreen frame: A-pillars rising from the glareshield corners and sweeping back into the canopy bow overhead
       for (const sd of [-1, 1]) {
         const pts = [[0.37, -0.27, -0.74], [0.36, -0.04, -0.54], [0.32, 0.16, -0.3], [0.22, 0.29, -0.12], [0.0, 0.33, -0.06]]
@@ -354,6 +368,7 @@ export class Cockpit {
       else if (it.k === 'adi') adi(g, it.x, it.y, it.r, fm, this.style.rus);
       else if (it.k === 'hsi') hsi(g, it.x, it.y, it.r, a);
       else if (it.k === 'mfd' || it.k === 'crt') screen(g, it, ctx);
+      else if (it.k === 'pcd') for (const pt of pcdPortals(it)) screen(g, pt, ctx);
       else if (it.k === 'scope') scope(g, it, ctx);
       else if (it.k === 'lights') lights(g, it, a, fm);
       else if (it.k === 'ufc') ufc(g, it, ctx);
@@ -404,6 +419,11 @@ function panelBackground(layout, S, units, def) {
       g.fillStyle = gr; g.beginPath(); g.arc(it.x, it.y, R + 5, 0, 7); g.fill();
       for (let k = 0; k < 4; k++) { const a = Math.PI / 4 + k * Math.PI / 2; screw(g, it.x + Math.cos(a) * (R + 12), it.y + Math.sin(a) * (R + 12), r, 4); }
       if (it.k === 'dial') dialFace(g, it.x, it.y, it.r, quantity(it.q, still), S.rus);
+    } else if (it.k === 'pcd') {
+      g.fillStyle = '#0d0e10'; roundRect(g, it.x - 12, it.y - 12, it.w + 24, it.h + 24, 12); g.fill();
+      g.fillStyle = S.label; g.globalAlpha = 0.5; g.font = `bold 9px ${MONO}`; g.textAlign = 'center';
+      for (const pt of pcdPortals(it)) g.fillText('◦ ' + pt.page.toUpperCase() + ' ◦', pt.x + pt.w / 2, it.y + it.h + 9);
+      g.globalAlpha = 1;
     } else if (it.k === 'mfd' || it.k === 'crt' || it.k === 'ufc' || it.k === 'ded') {
       const m = it.k === 'mfd' ? 26 : 14;
       g.fillStyle = '#121416'; roundRect(g, it.x - m, it.y - m, it.w + m * 2, it.h + m * 2, 10); g.fill();
@@ -452,6 +472,12 @@ function buildPanelHardware(layout) {
     if (it.k === 'dial' || it.k === 'adi' || it.k === 'hsi' || it.k === 'scope') {
       const R = (it.r + 6) * PX;
       const t = new THREE.TorusGeometry(R, 4.5 * PX, 6, 32); bez.push(put(t, it.x, it.y, 0.003));
+    } else if (it.k === 'pcd') {
+      const m = 10, dz = 0.01, W = it.w + m * 2, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+      bez.push(put(new THREE.BoxGeometry(W * PX, m * PX, dz), cx, it.y - m / 2, dz / 2));
+      bez.push(put(new THREE.BoxGeometry(W * PX, m * PX, dz), cx, it.y + it.h + m / 2, dz / 2));
+      bez.push(put(new THREE.BoxGeometry(m * PX, it.h * PX, dz), it.x - m / 2, cy, dz / 2));
+      bez.push(put(new THREE.BoxGeometry(m * PX, it.h * PX, dz), it.x + it.w + m / 2, cy, dz / 2));
     } else if (it.k === 'mfd' || it.k === 'crt' || it.k === 'ufc' || it.k === 'ded') {
       const m = (it.k === 'mfd' ? 22 : 10), dz = it.k === 'mfd' ? 0.012 : 0.008;
       const W = it.w + m * 2, H = it.h + m * 2, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
@@ -734,11 +760,47 @@ function screen(g, it, ctx) {
   else if (page === 'eng') engPage(g, it, ctx);
   else if (page === 'wpn') wpnPage(g, it, ctx);
   else if (page === 'tv') tvPage(g, it, ctx);
+  else if (page === 'stovl') stovlPage(g, it, ctx);
   // scanlines on CRTs, a faint glass sheen on glass
   if (it.k === 'crt') { g.fillStyle = 'rgba(0,0,0,0.25)'; for (let yy = y; yy < y + h; yy += 3) g.fillRect(x, yy, w, 1); }
   const gl = g.createLinearGradient(x, y, x + w, y + h); gl.addColorStop(0, 'rgba(255,255,255,0.06)'); gl.addColorStop(0.4, 'rgba(255,255,255,0)'); g.fillStyle = gl; g.fillRect(x, y, w, h);
   g.restore();
   void cx; void cy;
+}
+function pcdPortals(it) {
+  const n = it.pages.length, gap = 8, w = (it.w - gap * (n - 1)) / n;
+  return it.pages.map((page, i) => ({ k: 'mfd', page, x: Math.round(it.x + i * (w + gap)), y: it.y, w: Math.round(w), h: it.h }));
+}
+// F-35B STOVL page: side view with the nozzle and fan doors, lift share and margin, hover speeds and height
+function stovlPage(g, it, ctx) {
+  const { x, y, w, h } = it, fm = ctx.fm, col = '#5dff9a';
+  const mode = fm.vtol === 'hover' ? (fm.onGround ? 'VTOL · ON DECK' : 'VTOL · HOVER') : fm.vtol === 'accel' ? (fm.sto ? 'STO' : 'CONVERT') : 'CTOL';
+  g.fillStyle = fm.vtol === 'off' ? '#8a948e' : col; g.font = `bold ${Math.round(h * 0.065)}px ${MONO}`; g.textAlign = 'center'; g.fillText(mode, x + w / 2, y + 22);
+  // side view
+  const cx = x + w * 0.5, cy = y + h * 0.36, L = w * 0.36;
+  g.strokeStyle = col; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(cx - L, cy); g.lineTo(cx - L * 0.6, cy - 9); g.lineTo(cx + L * 0.55, cy - 7); g.lineTo(cx + L * 0.75, cy - 24); g.lineTo(cx + L * 0.85, cy - 24); g.lineTo(cx + L * 0.8, cy + 2); g.lineTo(cx + L * 0.7, cy + 8); g.lineTo(cx - L * 0.6, cy + 8); g.closePath(); g.stroke();
+  // fan door and lift arrow
+  const k = fm.jetDoors || 0, fx = cx - L * 0.28;
+  g.beginPath(); g.moveTo(fx + 12, cy - 8); g.lineTo(fx + 12 - Math.cos(k * 1.1) * 24, cy - 8 - Math.sin(k * 1.1) * 24); g.stroke();
+  const lift = fm.jetActive ? clamp(fm.jetLift || 0, 0, 1.3) : 0;
+  if (fm.jetborne > 0.2) { g.fillStyle = col; g.fillRect(fx - 3, cy + 10, 6, 34 * lift); }
+  // swivel nozzle
+  const na = fm.nozzleAngle || 0, nx = cx + L * 0.8, ny = cy + 2;
+  g.lineWidth = 4; g.beginPath(); g.moveTo(nx, ny); g.lineTo(nx + Math.cos(na) * 26, ny + Math.sin(na) * 26); g.stroke(); g.lineWidth = 2;
+  g.fillStyle = col; g.font = `bold ${Math.round(h * 0.05)}px ${MONO}`; g.textAlign = 'left';
+  g.fillText(`NOZ ${Math.round(na * RAD)}°`, x + 10, y + h * 0.6);
+  g.fillText(`FAN ${Math.round((fm.fanRpm || 0) * 100)}%`, x + 10, y + h * 0.6 + 20);
+  g.fillText(`LIFT ${Math.round((fm.jetActive ? fm.jetLift || 0 : 0) * 100)}%`, x + 10, y + h * 0.6 + 40);
+  const marg = fm.jetCap || 0;
+  g.fillStyle = marg < 1.03 && fm.jetborne > 0.5 ? '#ff5a3a' : col;
+  g.fillText(`MARGIN ${marg > 0 ? Math.round((marg - 1) * 100) : '--'}%`, x + 10, y + h * 0.6 + 60);
+  g.fillStyle = col; g.textAlign = 'right';
+  const rv = fm.refVel, gs = Math.hypot(fm.vel.x - rv.x, fm.vel.z - rv.z);
+  g.fillText(`GS ${Math.round(gs * 3.6)} km/h`, x + w - 10, y + h * 0.6);
+  g.fillText(`VS ${fm.vel.y >= 0 ? '+' : ''}${fm.vel.y.toFixed(1)}`, x + w - 10, y + h * 0.6 + 20);
+  g.fillText(`RALT ${fm.jetActive ? Math.max(0, fm.jetAgl).toFixed(0) : '--'} m`, x + w - 10, y + h * 0.6 + 40);
+  g.fillText(`WOW ${fm.onGround ? 'YES' : 'NO'}`, x + w - 10, y + h * 0.6 + 60);
 }
 // tactical situation display: heading-up, own ship at the bottom, range rings, friends and spotted enemies
 function sitPage(g, it, ctx, round) {

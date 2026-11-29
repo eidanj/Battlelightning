@@ -45,7 +45,7 @@ export class Match {
       this.roster[this.roster.indexOf(prev)] = p;
     } else this.roster.push(p);
     game.player = p;
-    if (team === 'navy') p.attachCatapult(Math.max(0, this.freeCat()), true);
+    if (team === 'navy') { if (p.def.stovl) p.placeDeck(true); else p.attachCatapult(Math.max(0, this.freeCat()), true); }
     else { const R = game.world.airbase.runway; p.placeRunway(game.world, R.x1 - 160, R.z, Math.PI / 2, true); } // depart westbound, away from the mountains
     game.onPlayerSpawned?.(p);
     return p;
@@ -103,7 +103,16 @@ export class Match {
       if (e.t > 0) continue;
       const a = e.a;
       if (!a.alive) { this.parked.splice(i, 1); continue; }
-      if (a.team === 'navy') {
+      if (a.team === 'navy' && a.def.stovl) {
+        // F-35B: short takeoff along the deck once the run is clear
+        const c = game.world.fleet.carrier;
+        const busy = game.aircraft.some((o) => o !== a && o.alive && !o.parked && o.fm.onGround && o.fm.surface?.kind === 'deck' && Math.abs(c.toLocal(o.fm.pos, new V3()).x) < 14);
+        if (busy) continue;
+        for (const c2 of ['fuselage', 'wingL', 'wingR', 'engine', 'tail']) a.hp[c2] = a.maxHp[c2];
+        a._applyDamage(); a.engineFire = false; a.rearm();
+        a.parked = false; a.group.visible = true; a.ai.rtb = false; a.ai.state = 'climbout'; a.ai.t = 0;
+        a.placeDeck(false);
+      } else if (a.team === 'navy') {
         const cat = this.freeCat();
         if (cat < 0) continue;
         for (const c of ['fuselage', 'wingL', 'wingR', 'engine', 'tail']) a.hp[c] = a.maxHp[c];

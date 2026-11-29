@@ -34,6 +34,7 @@ export const ACTIONS = [
   ['fireMissile', 'Fire missile (needs lock)'],
   ['flares', 'Drop flares'],
   ['gear', 'Toggle landing gear'],
+  ['vtol', 'VTOL mode — F-35B hover / vertical landing'],
   ['brake', 'Brakes (air brake / wheel brakes)'],
   ['camera', 'Switch camera (cockpit / chase)'],
   ['scoreboard', 'Scoreboard / tactical map (hold)'],
@@ -54,6 +55,7 @@ export const DEFAULT_KEYS = {
   fireMissile: ['KeyC', null],
   flares: ['KeyF', null],
   gear: ['KeyG', null],
+  vtol: ['KeyH', null],
   brake: ['KeyB', 'ShiftLeft'],
   camera: ['KeyV', null],
   scoreboard: ['Tab', null],
@@ -103,8 +105,8 @@ export const TIME_OF_DAY = {
 
 // ---------------- TEAMS ----------------
 export const TEAMS = {
-  navy:  { id: 'navy',  name: 'Navy Task Force', short: 'NAVY',  base: 'carrier', paint: 'navy',  pool: ['f14', 'f14', 'f18', 'f18', 'f16', 'su27', 'a10', 'f22'] },
-  coast: { id: 'coast', name: 'Coastal Air Wing', short: 'COAST', base: 'airbase', paint: 'coast', pool: ['su27', 'su27', 'f16', 'f16', 'a10', 'f18', 'f14', 'f22'] },
+  navy:  { id: 'navy',  name: 'Navy Task Force', short: 'NAVY',  base: 'carrier', paint: 'navy',  pool: ['f14', 'f18', 'f18', 'f16', 'su27', 'a10', 'f22', 'f35b', 'f35c'] },
+  coast: { id: 'coast', name: 'Coastal Air Wing', short: 'COAST', base: 'airbase', paint: 'coast', pool: ['su27', 'su27', 'f16', 'a10', 'f18', 'f14', 'f22', 'f35a', 'f35b'] },
 };
 
 export const CALLSIGNS = ['Viper', 'Maverick', 'Iceman', 'Jester', 'Goose', 'Hollywood', 'Slider', 'Cougar', 'Merlin', 'Wolfman', 'Sundown', 'Chipper',
@@ -229,6 +231,76 @@ export const AIRCRAFT = {
       missiles: [[-1.25, -0.42, -2.2], [1.25, -0.42, -2.2], [-0.55, -0.62, -0.4], [0.55, -0.62, -0.4], [-0.3, -0.66, 1.0], [0.3, -0.66, 1.0]],
     },
   },
+  // F-35 Lightning II family: one stealthy airframe, three versions. Shared: a single F135 engine, a 25 mm gun, helmet-mounted
+  // display (no HUD glass), AIM-9X with a quick lock and a wide off-boresight seeker cone.
+  f35a: {
+    id: 'f35a', name: 'F-35A Lightning II', short: 'F-35A', role: 'Stealth multirole', family: 'f35', variant: 'a', hmd: true,
+    pro: 'The all-rounder: 9 G, brisk acceleration from its huge single engine, the most fuel of any fighter jet here, an internal 25 mm cannon and the quickest missile lock with the widest seeker cone (helmet-cued).',
+    con: 'Top speed is well below the F-22 and F-16, and its fat fuselage bleeds energy in long turning fights.',
+    mass: 20200, fuel: 8300, flowMil: 1.25, flowAB: 5.2,
+    aero: { S: 42.7, cd0: 0.0188, k: 0.104, cdWave: 0.04, clA: 3.8, clMax: 1.62, alphaOver: 14, gMax: 9.0, gNeg: 3,
+      rollRate: 225, pitchK: 18, pitchD: 5.0, yawK: 10, yawD: 3.5 },
+    engine: { thrustMil: 130000, thrustAB: 202000, spool: 1.6, lapse: 0.0, twin: false },
+    inertia: [140000, 190000, 30000],
+    gun: { name: 'GAU-22/A 25 mm', rpm: 3300, box: 182, boxes: 2, vel: 1040, dmg: 46, spread: 0.0014, reload: 3.2 },
+    missile: { name: 'AIM-9X IR', lockRange: 6500, lockTime: 0.7, cone: 12 },
+    flares: 30,
+    hp: { fuselage: 320, wingL: 170, wingR: 170, engine: 190, tail: 140 }, armor: 0.95,
+    geo: {
+      len: 15.7, span: 10.7, noseZ: -8.25, tailZ: 7.45,
+      eye: [0, 1.06, -4.85], gun: [-0.98, 0.42, -2.2],
+      gearNose: [0, -1.58, -5.35], gearMain: [1.62, -1.58, 0.85], wheelR: [0.27, 0.4],
+      nozzles: [[0, 0.02, 7.45, 0.58]],
+      tips: [5.35, 0.0, 1.45], fin: [2.05, 2.45, 5.6], hook: [0, -0.6, 6.2],
+      missiles: [[-4.35, -0.3, 1.25], [4.35, -0.3, 1.25], [-3.05, -0.36, 0.55], [3.05, -0.36, 0.55], [0, -0.92, 0.6]],
+    },
+  },
+  f35b: {
+    id: 'f35b', name: 'F-35B Lightning II', short: 'F-35B', role: 'Stealth STOVL jump jet', family: 'f35', variant: 'b', hmd: true, noHook: true,
+    pro: 'Short takeoff and vertical landing: it leaps off a runway or deck after a short roll by itself, and in VTOL mode (H) a lift fan and a swivelling nozzle let it hover, turn on the spot and land vertically anywhere flat — on the carrier with no wires needed.',
+    con: 'The lift fan makes it the heaviest and least agile F-35: a 7 G limit, less fuel, only four missiles and a gun pod. No tailhook, so it must land vertically on the carrier.',
+    mass: 19600, fuel: 6100, flowMil: 1.25, flowAB: 5.2,
+    aero: { S: 42.7, cd0: 0.0198, k: 0.114, cdWave: 0.045, clA: 3.8, clMax: 1.55, alphaOver: 9, gMax: 7.0, gNeg: 3,
+      rollRate: 195, pitchK: 16, pitchD: 4.8, yawK: 10, yawD: 3.5 },
+    engine: { thrustMil: 122000, thrustAB: 186000, spool: 1.7, lapse: 0.0, twin: false },
+    // jet-borne flight: lift fan + swivel nozzle + roll posts, total vertical thrust at sea level (N)
+    stovl: { liftT: 226000, maxConvertKmh: 450, leapV: 40 }, // leapV: airspeed (m/s) where a short takeoff leaps off
+    inertia: [140000, 195000, 31000],
+    gun: { name: 'GAU-22/A 25 mm pod', rpm: 3300, box: 110, boxes: 2, vel: 1040, dmg: 46, spread: 0.0016, reload: 3.4 },
+    missile: { name: 'AIM-9X IR', lockRange: 6000, lockTime: 0.7, cone: 12, count: 4 },
+    flares: 30,
+    hp: { fuselage: 330, wingL: 165, wingR: 165, engine: 200, tail: 140 }, armor: 0.95,
+    geo: {
+      len: 15.6, span: 10.7, noseZ: -8.25, tailZ: 7.3,
+      eye: [0, 1.06, -4.85], gun: [0, -0.94, -1.6],
+      gearNose: [0, -1.58, -5.35], gearMain: [1.62, -1.58, 0.85], wheelR: [0.27, 0.4],
+      nozzles: [[0, 0.02, 7.3, 0.56]],
+      tips: [5.35, 0.0, 1.45], fin: [2.05, 2.45, 5.5], hook: [0, -0.6, 6.1],
+      missiles: [[-4.35, -0.3, 1.25], [4.35, -0.3, 1.25], [-3.05, -0.36, 0.55], [3.05, -0.36, 0.55]],
+    },
+  },
+  f35c: {
+    id: 'f35c', name: 'F-35C Lightning II', short: 'F-35C', role: 'Stealth carrier fighter', family: 'f35', variant: 'c', hmd: true,
+    pro: 'The big-wing carrier version: the lowest landing speed of any fighter, a strong low-speed turn, and the most fuel in the hangar for the longest time on station. Catapult launches and arrested landings.',
+    con: 'The heaviest F-35: slower to accelerate and roll, a 7.5 G limit, a gun pod instead of an internal cannon, and a modest top speed.',
+    mass: 22400, fuel: 8900, flowMil: 1.25, flowAB: 5.2,
+    aero: { S: 62.1, cd0: 0.0184, k: 0.097, cdWave: 0.029, clA: 4.1, clMax: 1.72, alphaOver: 14, gMax: 7.5, gNeg: 3,
+      rollRate: 170, pitchK: 16, pitchD: 4.8, yawK: 10, yawD: 3.5 },
+    engine: { thrustMil: 128000, thrustAB: 196000, spool: 1.6, lapse: 0.0, twin: false },
+    inertia: [165000, 240000, 46000],
+    gun: { name: 'GAU-22/A 25 mm pod', rpm: 3300, box: 110, boxes: 2, vel: 1040, dmg: 46, spread: 0.0016, reload: 3.4 },
+    missile: { name: 'AIM-9X IR', lockRange: 6500, lockTime: 0.7, cone: 12 },
+    flares: 30,
+    hp: { fuselage: 360, wingL: 190, wingR: 190, engine: 200, tail: 160 }, armor: 1.0,
+    geo: {
+      len: 15.7, span: 13.1, noseZ: -8.25, tailZ: 7.45,
+      eye: [0, 1.06, -4.85], gun: [0, -0.94, -1.6],
+      gearNose: [0, -1.62, -5.35], gearMain: [1.75, -1.62, 0.9], wheelR: [0.29, 0.42],
+      nozzles: [[0, 0.02, 7.45, 0.58]],
+      tips: [6.55, 0.0, 2.15], fin: [2.05, 2.45, 5.6], hook: [0, -0.62, 6.2],
+      missiles: [[-5.3, -0.3, 1.55], [5.3, -0.3, 1.55], [-3.5, -0.38, 0.7], [3.5, -0.38, 0.7], [0, -0.95, 1.4]],
+    },
+  },
   a10: {
     id: 'a10', name: 'A-10 Thunderbolt II', short: 'A-10', role: 'Armoured attacker',
     pro: 'A flying tank: titanium armour, the toughest airframe here, the devastating GAU-8 30 mm cannon and tight low-speed turns.',
@@ -252,7 +324,7 @@ export const AIRCRAFT = {
     },
   },
 };
-export const AIRCRAFT_ORDER = ['f22', 'f14', 'f18', 'f16', 'su27', 'a10'];
+export const AIRCRAFT_ORDER = ['f22', 'f35a', 'f35b', 'f35c', 'f14', 'f18', 'f16', 'su27', 'a10'];
 
 // Player gun assist: with the gun cross inside the lead circle (this many radians of the firing solution, ~3.2 deg),
 // rounds fly along the solution, and they connect within this many metres of the target's hitbox

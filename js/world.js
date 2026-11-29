@@ -2,6 +2,7 @@
 // ground clearance for the AI, per-frame updates of moving/animated scenery.
 import * as THREE from 'three';
 import { WORLD } from './config.js';
+import { smoothstep } from './util.js';
 import { buildTextures, TEX, setAniso } from './textures.js';
 import { Atmosphere } from './sky.js';
 import { Ocean, waveHeight } from './ocean.js';
@@ -114,6 +115,12 @@ export class World {
     if (y < 460) { const b = this.colliders.hit(x, y, z); if (b) return b.tag; }
     if (y < 70 && this.fleet.hit(x, y, z)) return 'ship';
     return null;
+  }
+  // velocity of whatever a hovering jet should hold still against: the carrier near its deck, the ground elsewhere
+  refVel(x, y, z, out) {
+    const c = this.fleet.carrier, d = Math.hypot(x - c.pos.x, z - c.pos.z);
+    const w = (1 - smoothstep(260, 520, d)) * (1 - smoothstep(140, 320, y - c.deckY));
+    return out.copy(c.vel).multiplyScalar(w);
   }
   isFriendlyBase(surf, team) {
     if (!surf) return false;
